@@ -1,0 +1,28 @@
+name: MigrantGram
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: xcode-27
+    steps:
+      - name: Check Mac
+        run: |
+          sw_vers
+          xcodebuild -version
+          python3 --version
+          df -h /
+          ls /Applications | grep Xcode
+
+      - name: Check Telegram API
+        env:
+          API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          test -n "$API_ID"
+          test -n "$API_HASH"
+          echo "MigrantGram configuration OK"
