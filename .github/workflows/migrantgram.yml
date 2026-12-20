@@ -61,7 +61,7 @@ jobs:
           python3 build-system/Make/ImportCertificates.py \
             --path build-system/fake-codesigning/certs
 
-      -       - name: Build MigrantGram IPA
+      - name: Build MigrantGram IPA
         run: |
           echo 'build --//Telegram:disableProvisioningProfiles' >> .bazelrc
           echo 'build --features=disable_legacy_signing' >> .bazelrc
