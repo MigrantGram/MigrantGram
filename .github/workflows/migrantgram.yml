@@ -58,11 +58,23 @@ jobs:
       - name: Prepare Ghostgram
         run: |
           GG_PATCHES_ONLY=1 bash build-system/GGBuild.sh
-          python3 build-system/Make/ImportCertificates.py \
-            --path build-system/fake-codesigning/certs
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build-system/bazel-rules/rules_apple/apple/internal/ios_rules.bzl")
+          s = p.read_text()
+          before = "    if platform_prerequisites.platform.is_device:"
+          tail = "\n        processor_partials.append(\n            partials.provisioning_profile_partial("
+          after = '    if platform_prerequisites.platform.is_device and (ctx.file.provisioning_profile or "disable_legacy_signing" not in ctx.features):'
+          count = s.count(before + tail)
+          if count != 6:
+              raise SystemExit(f"Unexpected rules_apple version: {count} profile blocks")
+          p.write_text(s.replace(before + tail, after + tail))
+          print("Unsigned IPA: updated", count, "profile packaging blocks")
+          PY
 
       - name: Build MigrantGram IPA
         run: |
+          echo >> .bazelrc
           echo 'build --//Telegram:disableProvisioningProfiles' >> .bazelrc
           echo 'build --features=disable_legacy_signing' >> .bazelrc
           python3 -u build-system/Make/Make.py \
@@ -79,6 +91,7 @@ jobs:
           IPA_PASSWORD: ${{ secrets.IPA_PASSWORD }}
         run: |
           test -n "$IPA_PASSWORD"
+          unzip -tq build-output/ipa/Telegram.ipa
           cd build-output/ipa
           mv Telegram.ipa MigrantGram.ipa
           7zz a -tzip -mem=AES256 \
