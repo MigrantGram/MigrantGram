@@ -1,0 +1,228 @@
+workflows:
+  winter:
+    name: MigrantGram Winter 1.1
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: "27.1"
+      groups:
+        - migrantgram
+    scripts:
+      - name: Check Xcode and settings
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -version | grep -E '^Xcode 27[.]1([.]|$)'
+          : "${TELEGRAM_API_ID:?Missing TELEGRAM_API_ID}" "${TELEGRAM_API_HASH:?Missing TELEGRAM_API_HASH}" "${IPA_PASSWORD:?Missing IPA_PASSWORD}"
+          test -s migrantgram-winter.yml
+          git submodule update --init --recursive --jobs 4
+      - name: Prepare private storage fallback
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("submodules/TelegramUI/Sources/AppDelegate.swift")
+          s = p.read_text()
+          lookup = "FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)"
+          old = "        let maybeAppGroupUrl = " + lookup
+          bg = "        configuration.sharedContainerIdentifier = appGroupName"
+          if s.count(old) != 1 or s.count(bg) != 1:
+              raise SystemExit("Unexpected AppDelegate layout")
+          new = """        let maybeAppGroupUrl: URL? = {
+                      let fm = FileManager.default
+                      if let shared = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroupName) {
+                          return shared
+                      }
+                      do {
+                          let support = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                          var local = support.appendingPathComponent("MigrantGramLocal", isDirectory: true)
+                          try fm.createDirectory(at: local, withIntermediateDirectories: true, attributes: nil)
+                          var flags = URLResourceValues()
+                          flags.isExcludedFromBackup = true
+                          try local.setResourceValues(flags)
+                          return local
+                      } catch {
+                          NSLog("MigrantGram: local storage initialization failed")
+                          return nil
+                      }
+                  }()"""
+          s = s.replace(old, new).replace(bg, "        if " + lookup + " != nil {\n    " + bg + "\n        }")
+          p.write_text(s)
+          PY
+          xcrun swiftc -frontend -parse submodules/TelegramUI/Sources/AppDelegate.swift
+      - name: Prepare Mac
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          xcodebuild -version
+          df -h /
+          command -v 7zz || brew install sevenzip
+          chmod +x build-system/GG*.sh
+      - name: Configure MigrantGram
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          export API_ID="$TELEGRAM_API_ID" API_HASH="$TELEGRAM_API_HASH"
+          python3 - <<'PY'
+          import json, os, re
+
+          path = "build-system/"
+          with open(path + "ghostgram-configuration.example.json") as f:
+              config = json.load(f)
+
+          api_id = os.environ["API_ID"].strip()
+          api_hash = os.environ["API_HASH"].strip()
+
+          if not api_id.isdigit() or not re.fullmatch(r"[a-fA-F0-9]{32}", api_hash):
+              raise SystemExit("Invalid Telegram API configuration")
+
+          config.update({
+              "api_id": api_id,
+              "api_hash": api_hash,
+              "bundle_id": "ph.telegra.Telegraph",
+              "team_id": "C67CF9S4VU"
+          })
+
+          with open(path + "ghostgram-configuration.json", "w") as f:
+              json.dump(config, f)
+          PY
+      - name: Prepare Ghostgram
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          GG_PATCHES_ONLY=1 bash build-system/GGBuild.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build-system/bazel-rules/rules_apple/apple/internal/ios_rules.bzl")
+          s = p.read_text()
+          before = "    if platform_prerequisites.platform.is_device:"
+          tail = "\n        processor_partials.append(\n            partials.provisioning_profile_partial("
+          after = '    if platform_prerequisites.platform.is_device and (ctx.file.provisioning_profile or "disable_legacy_signing" not in ctx.features):'
+          count = s.count(before + tail)
+          if count != 6:
+              raise SystemExit(f"Unexpected rules_apple version: {count} profile blocks")
+          p.write_text(s.replace(before + tail, after + tail))
+          print("Unsigned IPA: updated", count, "profile packaging blocks")
+          PY
+      - name: Apply MigrantGram artwork and labels
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          export RUNNER_TEMP="$(mktemp -d)"
+          python3 - <<'PY'
+          from pathlib import Path
+          import re,json,subprocess,base64,struct,os
+          def edit(p,a,b):
+              s=p.read_text()
+              if s.count(a)!=1: raise ValueError(str(p)+": unexpected source")
+              p.write_text(s.replace(a,b))
+          ui=Path("Ghostgram/GGSettingsUI")
+          screens=ui/"Sources/Screens"
+          p=screens/"GGMenuScreen.swift"
+          s=p.read_text()
+          i=s.index("= [\n",s.index("let ggMenuLinks:"))+3
+          j=s.index("\n]",i)
+          assert s[i:j].count("https://t.me/")==3
+          p.write_text("".join(l for l in (s[:i]+s[j:]).splitlines(True) if '.sectionHeader("root.links")' not in l))
+          edit(screens/"GGSettingsDataScreens.swift","https://github.com/ichmagmaus111/ghostgram","https://github.com/MigrantGram/MigrantGram")
+          edit(ui/"Sources/Style/GGMenuIcons.swift",'''if let image = UIImage(bundleImageName: ggHeaderGhostName) {
+                  return generateTintedImage(image: image, color: color)''','''if let image = UIImage(bundleImageName: ggHeaderGhostName) {
+                  let side = min(image.size.width, image.size.height)
+                  guard side > 0 else { return image.withRenderingMode(.alwaysOriginal) }
+                  let art = UIGraphicsImageRenderer(size: image.size).image { canvas in
+                      image.draw(at: .zero)
+                      let ctx = canvas.cgContext
+                      ctx.scaleBy(x: side / 100, y: side / 100)
+                      let day = Calendar.current.component(.day, from: Date())
+                      for i in 0..<12 {
+                          let a = CGFloat(i) * CGFloat.pi / 6 + CGFloat(day % 7) / 20
+                          ctx.saveGState()
+                          ctx.translateBy(x: 50 + 40 * cos(a), y: 50 + 40 * sin(a))
+                          let bright = (i + day) % 3 == 0
+                          ctx.setFillColor((bright ? UIColor(red: 1, green: 0.81, blue: 0.4, alpha: 1) : UIColor(red: 0.72, green: 0.86, blue: 1, alpha: 0.94)).cgColor)
+                          let r: CGFloat = bright ? 4 : 1.6
+                          for k in 0..<8 {
+                              let t = CGFloat(k) * CGFloat.pi / 4
+                              let d = k % 2 == 0 ? r : r * 0.38
+                              let pt = CGPoint(x: cos(t) * d, y: sin(t) * d)
+                              if k == 0 { ctx.move(to: pt) } else { ctx.addLine(to: pt) }
+                          }
+                          ctx.closePath()
+                          ctx.fillPath()
+                          ctx.restoreGState()
+                      }
+                  }
+                  return art.withRenderingMode(.alwaysOriginal)''')
+          icons=ui/"Sources/Style/GGMenuIcons.swift"
+          icons.write_text("import UIKit\n"+icons.read_text())
+          p=Path("Telegram/BUILD")
+          s=p.read_text()
+          p.write_text(re.sub(r'<string>[^<>\n]*Ghostgram[^<>\n]*</string>',lambda m:m[0].replace("Ghostgram","MigrantGram"),s))
+          def rename(t):
+              return re.sub(r'(?<![\w@/.])(?:Ghostgram|Гостграмм?)(?![\w/])','MigrantGram',t,flags=re.I)
+          def update(d):
+              out = {k:rename(v) if isinstance(v,str) else v for k,v in d.items()}
+              if out.get("menu.title") == "MigrantGram": out["menu.title"] = "MigrantGram 🎄"
+              if out.get("menu.category.appearance") == "Оформление": out["menu.category.appearance"] = "Оформление и шрифт"
+              return out
+          for p in Path('Ghostgram/Strings').glob('*/*.json'):
+              d=json.loads(p.read_text())
+              if isinstance(d,dict) and update(d)!=d:p.write_text(json.dumps(update(d),ensure_ascii=False,indent=2)+'\n')
+          p=Path('Ghostgram/GGCore/Sources/Strings/Generated/GGStringsData.swift')
+          def chunk(m):
+              d=json.loads(m[2])
+              if update(d)==d:return m[0]
+              return m[1]+json.dumps(update(d),ensure_ascii=False,separators=(',',':'))+m[3]
+          s=re.sub(r'^(\s*#+")([{}].*\})("#+,?)[ \t]*$',chunk,p.read_text(),flags=re.M)
+          assert s.count('"menu.title":"MigrantGram 🎄"')>=2
+          p.write_text(s)
+          logo=Path(os.environ['RUNNER_TEMP'])/'mg.jpg'
+          logo.write_bytes(base64.b64decode(''.join(l[5:] for l in Path('migrantgram-winter.yml').read_text().splitlines() if l.startswith('# MG ')),validate=True))
+          def render(p,n):
+              subprocess.run(['sips','-s','format','png','-z',str(n),str(n),str(logo),'--out',str(p)],check=True)
+              assert struct.unpack('>II',p.read_bytes()[16:24])==(n,n)
+          app=Path('Telegram/Telegram-iOS/GhostgramAppIcon.xcassets/AppIconLLC.appiconset/Ghostgram.png')
+          assert app.exists()
+          render(app,1024)
+          for kind in ['SettingsTile','HeaderGhost','HeaderGhostFilled']:
+              files=list(ui.glob('Assets/**/'+kind+'.imageset/*.png'))
+              if not files and kind == 'HeaderGhostFilled':
+                  print('Optional HeaderGhostFilled PNGs absent, using HeaderGhost')
+                  continue
+              if not files:
+                  raise RuntimeError('Missing required PNGs: '+kind)
+              for f in files:render(f,struct.unpack('>I',f.read_bytes()[16:20])[0])
+          for f in Path('Ghostgram/Features/Interface/Assets/AppIcons/Ghost.alticon').glob('*.png'):
+              render(f,struct.unpack('>I',f.read_bytes()[16:20])[0])
+          PY
+          xcrun swiftc -frontend -parse Ghostgram/GGSettingsUI/Sources/{Screens/GGMenuScreen,Screens/GGSettingsDataScreens,Style/GGMenuIcons}.swift Ghostgram/GGCore/Sources/Strings/Generated/GGStringsData.swift
+      - name: Build MigrantGram IPA
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          echo >> .bazelrc
+          echo 'build --//Telegram:disableProvisioningProfiles' >> .bazelrc
+          echo 'build --features=disable_legacy_signing' >> .bazelrc
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion \
+            build \
+            --configurationPath=build-system/ghostgram-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber=${BUILD_NUMBER} \
+            --outputBuildArtifactsPath=build-output/ipa
+      - name: Encrypt IPA
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          test -n "$IPA_PASSWORD"
+          unzip -tq build-output/ipa/Telegram.ipa
+          cd build-output/ipa
+          mv Telegram.ipa MigrantGram.ipa
+          7zz a -tzip -mem=AES256 \
+            -p"$IPA_PASSWORD" \
+            MigrantGram.zip MigrantGram.ipa
+    artifacts:
+      - build-output/ipa/MigrantGram.zip
