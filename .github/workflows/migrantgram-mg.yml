@@ -1,4 +1,4 @@
-name: MigrantGram MG
+name: MigrantGram MG 1.1 • Winter
 
 on:
   workflow_dispatch:
@@ -127,7 +127,34 @@ jobs:
           edit(screens/"GGSettingsDataScreens.swift","https://github.com/ichmagmaus111/ghostgram","https://github.com/MigrantGram/MigrantGram")
           edit(ui/"Sources/Style/GGMenuIcons.swift",'''if let image = UIImage(bundleImageName: ggHeaderGhostName) {
                   return generateTintedImage(image: image, color: color)''','''if let image = UIImage(bundleImageName: ggHeaderGhostName) {
-                  return image.withRenderingMode(.alwaysOriginal)''')
+                  let side = min(image.size.width, image.size.height)
+                  guard side > 0 else { return image.withRenderingMode(.alwaysOriginal) }
+                  let art = UIGraphicsImageRenderer(size: image.size).image { canvas in
+                      image.draw(at: .zero)
+                      let ctx = canvas.cgContext
+                      ctx.scaleBy(x: side / 100, y: side / 100)
+                      let day = Calendar.current.component(.day, from: Date())
+                      for i in 0..<12 {
+                          let a = CGFloat(i) * CGFloat.pi / 6 + CGFloat(day % 7) / 20
+                          ctx.saveGState()
+                          ctx.translateBy(x: 50 + 40 * cos(a), y: 50 + 40 * sin(a))
+                          let bright = (i + day) % 3 == 0
+                          ctx.setFillColor((bright ? UIColor(red: 1, green: 0.81, blue: 0.4, alpha: 1) : UIColor(red: 0.72, green: 0.86, blue: 1, alpha: 0.94)).cgColor)
+                          let r: CGFloat = bright ? 4 : 1.6
+                          for k in 0..<8 {
+                              let t = CGFloat(k) * CGFloat.pi / 4
+                              let d = k % 2 == 0 ? r : r * 0.38
+                              let pt = CGPoint(x: cos(t) * d, y: sin(t) * d)
+                              if k == 0 { ctx.move(to: pt) } else { ctx.addLine(to: pt) }
+                          }
+                          ctx.closePath()
+                          ctx.fillPath()
+                          ctx.restoreGState()
+                      }
+                  }
+                  return art.withRenderingMode(.alwaysOriginal)''')
+          icons=ui/"Sources/Style/GGMenuIcons.swift"
+          icons.write_text("import UIKit\n"+icons.read_text())
           p=Path("Telegram/BUILD")
           s=p.read_text()
           p.write_text(re.sub(r'<string>[^<>\n]*Ghostgram[^<>\n]*</string>',lambda m:m[0].replace("Ghostgram","MigrantGram"),s))
