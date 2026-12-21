@@ -1,6 +1,6 @@
 workflows:
   winter:
-    name: MigrantGram Winter 1.1 Metal + ccache
+    name: MigrantGram 1.2 Studio
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -196,6 +196,7 @@ workflows:
           app=Path('Telegram/Telegram-iOS/GhostgramAppIcon.xcassets/AppIconLLC.appiconset/Ghostgram.png')
           assert app.exists()
           render(app,1024)
+          render(Path('Ghostgram/Features/Interface/Assets/GGInterface.xcassets/GGInterface/IslandBadgeGhostgram.imageset/IslandBadgeGhostgram@3x.png'),192)
           for kind in ['SettingsTile','HeaderGhost','HeaderGhostFilled']:
               files=list(ui.glob('Assets/**/'+kind+'.imageset/*.png'))
               if not files and kind == 'HeaderGhostFilled':
@@ -208,6 +209,717 @@ workflows:
               render(f,struct.unpack('>I',f.read_bytes()[16:20])[0])
           PY
           xcrun swiftc -frontend -parse Ghostgram/GGSettingsUI/Sources/{Screens/GGMenuScreen,Screens/GGSettingsDataScreens,Style/GGMenuIcons}.swift Ghostgram/GGCore/Sources/Strings/Generated/GGStringsData.swift
+      - name: Apply MG Studio 1.2 and check Swift syntax
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          patchfile="$(mktemp)"
+          trap 'rm -f "$patchfile"' EXIT
+          cat > "$patchfile" <<'MGPATCH'
+          diff --git a/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift b/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift
+          index ba210e1..7ab5047 100644
+          --- a/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift
+          +++ b/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift
+          @@ -12,7 +12,9 @@ public enum GGAppearanceSettings {
+           
+               /// `GGFontFamily.rawValue`; "system" = Telegram's font. Or "custom:<file>" — a font the user
+               /// added (owner 2026-10-27, `customFonts`). Any other value reads as "system".
+          -    public static let fontFamily = GGSetting<String>("appearance.font.family", default: "system", flags: [.requiresRestart])
+          +    public static let fontFamily = GGSetting<String>("appearance.font.family", default: "system")
+          +    public static let mgGradient = GGSetting<Bool>("appearance.mg.gradient", default: false)
+          +    public static let mgRGB = GGSetting<Bool>("appearance.mg.rgb", default: false)
+               /// Fonts the user added from Files, in the order added: "<file name>\t<family name>". The files
+               /// live in the app's container (Application Support/ghostgram/appearance/userFonts).
+               /// Not exported: the files stay on this device.
+          @@ -159,6 +161,8 @@ public enum GGAppearanceSettings {
+               /// Touches every declaration so the registry knows them before export, search and migrations.
+               public static func declare() {
+                   let _ = GGAppearanceSettings.fontFamily
+          +        let _ = GGAppearanceSettings.mgGradient
+          +        let _ = GGAppearanceSettings.mgRGB
+                   let _ = GGAppearanceSettings.customFonts
+                   let _ = GGAppearanceSettings.bubbleEditor
+                   let _ = GGAppearanceSettings.bubbleIncomingRadius
+          diff --git a/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift b/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift
+          index 6de2862..272bed8 100644
+          --- a/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift
+          +++ b/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift
+          @@ -106,6 +106,8 @@ public struct GGAppearanceSnapshot: Equatable {
+               public var authorOnlineIndicator = false
+               public var exactLastSeen = false
+               public var tripleTapDelete: GGTripleTapDelete = .off
+          +    public var mgFont = "system"
+          +    public var mgGradient = false
+               public var noSelectionBlur = false
+               /// 0.5…2.
+               public var stickerScale: Double = 1.0
+          @@ -127,7 +129,7 @@ public struct GGAppearanceSnapshot: Equatable {
+           
+               /// The parts that change the theme's colors or images (the rest only needs a relayout).
+               public var changesThemeColors: Bool {
+          -        if self.amoled || self.amoledKeyboard || self.hideSeparators {
+          +        if self.mgGradient || self.mgFont != "system" || self.amoled || self.amoledKeyboard || self.hideSeparators {
+                       return true
+                   }
+                   if self.readCheckRGB != nil || self.unreadCheckRGB != nil {
+          @@ -179,6 +181,8 @@ public struct GGAppearanceSnapshot: Equatable {
+               static func make(double: (GGSetting<Double>) -> Double = { $0.value }) -> GGAppearanceSnapshot {
+                   var result = GGAppearanceSnapshot()
+           
+          +        result.mgFont = GGAppearanceSettings.fontFamily.value
+          +        result.mgGradient = GGAppearanceSettings.mgGradient.value
+                   result.amoled = GGAppearanceSettings.amoled.value
+                   result.amoledKeyboard = GGAppearanceSettings.amoledKeyboard.value
+                   result.hideSeparators = GGAppearanceSettings.hideSeparators.value
+          diff --git a/Ghostgram/Features/Appearance/Sources/ChatList/GGChatListDecor.swift b/Ghostgram/Features/Appearance/Sources/ChatList/GGChatListDecor.swift
+          index ad863d5..a276d86 100644
+          --- a/Ghostgram/Features/Appearance/Sources/ChatList/GGChatListDecor.swift
+          +++ b/Ghostgram/Features/Appearance/Sources/ChatList/GGChatListDecor.swift
+          @@ -53,6 +53,7 @@ enum GGChatListDecor {
+           private final class GGChatListHeaderDecor {
+               private static var key: UInt8 = 0
+           
+          +    private let spectrum = CAGradientLayer()
+               private weak var barView: ChatListNavigationBar.View?
+               private let bandView = GGEdgeBandView(edge: .top)
+               private let snowView = GGSnowView(frame: CGRect(), kind: .header)
+          @@ -65,11 +66,29 @@ private final class GGChatListHeaderDecor {
+                   self.bandView.isHidden = true
+                   self.snowView.isHidden = true
+           
+          -        self.disposable = (combineLatest(GGEdgeDecorSettings.signal, GGBackgroundDecorSettings.signal, GGSystemState.reducesMotion, GGChatListDecor.theme)
+          -        |> deliverOnMainQueue).start(next: { [weak self] edges, background, reducesMotion, theme in
+          +        self.disposable = (combineLatest(GGEdgeDecorSettings.signal, GGBackgroundDecorSettings.signal, GGSystemState.reducesMotion, GGChatListDecor.theme, GGAppearanceSettings.mgRGB.signal)
+          +        |> deliverOnMainQueue).start(next: { [weak self] edges, background, reducesMotion, theme, rgb in
+                       guard let self else {
+                           return
+                       }
+          +            self.spectrum.removeAllAnimations()
+          +            self.spectrum.removeFromSuperlayer()
+          +            if rgb {
+          +                let layer = self.spectrum
+          +                let stops = [UIColor.systemPink.cgColor, UIColor.systemPurple.cgColor, UIColor.systemBlue.cgColor, UIColor.systemTeal.cgColor]
+          +                layer.colors = stops
+          +                layer.startPoint = CGPoint(x: 0, y: 0.5)
+          +                layer.endPoint = CGPoint(x: 1, y: 0.5)
+          +                self.barView?.layer.addSublayer(layer)
+          +                if !reducesMotion {
+          +                    let shift = CABasicAnimation(keyPath: "colors")
+          +                    shift.toValue = Array(stops.reversed())
+          +                    shift.duration = 3
+          +                    shift.autoreverses = true
+          +                    shift.repeatCount = .infinity
+          +                    layer.add(shift, forKey: "mg.rgb")
+          +                }
+          +            }
+                       self.state = (edges, background, reducesMotion, theme)
+                       self.apply()
+                   })
+          @@ -92,6 +111,7 @@ private final class GGChatListHeaderDecor {
+               }
+           
+               private func apply() {
+          +        self.spectrum.frame = CGRect(x: 0, y: max(0, self.size.height - 2), width: self.size.width, height: 2)
+                   guard let barView = self.barView, let (edges, background, reducesMotion, theme) = self.state, self.size.width > 0.0 else {
+                       return
+                   }
+          diff --git a/Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift b/Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift
+          index bc9ddaa..860ca48 100644
+          --- a/Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift
+          +++ b/Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift
+          @@ -1,3 +1,4 @@
+          +import SwiftSignalKit
+           import Foundation
+           import UIKit
+           import CoreText
+          @@ -122,7 +123,50 @@ enum GGFonts {
+           
+               static func register() {
+                   GGCustomFonts.cleanUp()
+          -        let value = GGAppearanceSettings.fontFamily.value
+          +        apply(GGAppearanceSettings.fontFamily.value)
+          +        fontObserver = (GGAppearanceSettings.fontFamily.signal |> distinctUntilChanged |> deliverOnMainQueue).start(next: { value in
+          +            GGFonts.apply(value)
+          +        })
+          +        GGFontHooks.font.register({ request in
+          +            return GGFonts.font(for: request)
+          +        }, order: 100)
+          +        TGFontSetSubstitution({ size, weight, italic in
+          +            // TGFont weights: 0 regular, 1 light, 2 medium, 3 semibold, 4 bold.
+          +            let fontWeight: GGFontWeight
+          +            switch weight {
+          +            case 1:
+          +                fontWeight = .light
+          +            case 2:
+          +                fontWeight = .medium
+          +            case 3:
+          +                fontWeight = .semibold
+          +            case 4:
+          +                fontWeight = .bold
+          +            default:
+          +                fontWeight = .regular
+          +            }
+          +            return GGFonts.font(size: size, weight: fontWeight, italic: italic, monospacedDigits: false)
+          +        })
+          +    }
+          +
+          +    private static var fontObserver: Disposable?
+          +    private static var revision = 0
+          +
+          +    private static func apply(_ value: String) {
+          +        var nextFaces: [GGResolvedFace] = []
+          +        var nextFamily: GGFontFamily = .system
+          +        var nextCustom: GGCustomFont?
+          +        var nextSource: GGFontSource?
+          +        defer {
+          +            GGFonts.cacheLock.lock()
+          +            GGFonts.revision &+= 1
+          +            GGFonts.cache.removeAll()
+          +            GGFonts.launchSource = nextSource
+          +            GGFonts.launchCustomFont = nextCustom
+          +            GGFonts.launchFamily = nextFamily
+          +            GGFonts.resolvedFaces = nextFaces
+          +            GGFonts.cacheLock.unlock()
+          +        }
+                   let source: GGFontSource
+                   if let customFont = GGCustomFonts.font(forSettingValue: value) {
+                       guard let familyName = GGCustomFonts.registerForLaunch(customFont), let faces = GGFonts.resolveFaces(familyName: familyName) else {
+          @@ -130,8 +174,8 @@ enum GGFonts {
+                           GGCustomFonts.remove(customFont)
+                           return
+                       }
+          -            GGFonts.resolvedFaces = faces
+          -            GGFonts.launchCustomFont = customFont
+          +            nextFaces = faces
+          +            nextCustom = customFont
+                       source = .installed(familyName)
+                   } else {
+                       if GGCustomFonts.isCustomValue(value) {
+          @@ -155,33 +199,12 @@ enum GGFonts {
+                               GGLog.warning("appearance", "font family is not installed, using the system font")
+                               return
+                           }
+          -                GGFonts.resolvedFaces = faces
+          +                nextFaces = faces
+                       }
+          -            GGFonts.launchFamily = family
+          +            nextFamily = family
+                       source = familySource
+                   }
+          -        GGFonts.launchSource = source
+          -
+          -        GGFontHooks.font.register({ request in
+          -            return GGFonts.font(for: request)
+          -        }, order: 100)
+          -        TGFontSetSubstitution({ size, weight, italic in
+          -            // TGFont weights: 0 regular, 1 light, 2 medium, 3 semibold, 4 bold.
+          -            let fontWeight: GGFontWeight
+          -            switch weight {
+          -            case 1:
+          -                fontWeight = .light
+          -            case 2:
+          -                fontWeight = .medium
+          -            case 3:
+          -                fontWeight = .semibold
+          -            case 4:
+          -                fontWeight = .bold
+          -            default:
+          -                fontWeight = .regular
+          -            }
+          -            return GGFonts.font(size: size, weight: fontWeight, italic: italic, monospacedDigits: false)
+          -        })
+          +        nextSource = source
+               }
+           
+               /// One CoreText pass over the family's faces (≤ 14), then the nearest face for every
+          @@ -306,11 +329,14 @@ enum GGFonts {
+               }
+           
+               static func font(size: CGFloat, weight: GGFontWeight, italic: Bool, monospacedDigits: Bool) -> UIFont? {
+          +        GGFonts.cacheLock.lock()
+          +        let version = GGFonts.revision
+          +        let faces = GGFonts.resolvedFaces
+                   guard let source = GGFonts.launchSource else {
+          +            GGFonts.cacheLock.unlock()
+                       return nil
+                   }
+                   let key = (Int(size * 100.0) << 5) | (weight.rawValue << 2) | (italic ? 2 : 0) | (monospacedDigits ? 1 : 0)
+          -        GGFonts.cacheLock.lock()
+                   if let font = GGFonts.cache[key] {
+                       GGFonts.cacheLock.unlock()
+                       return font
+          @@ -329,10 +355,10 @@ enum GGFonts {
+                       }
+                   case .installed:
+                       let index = weight.rawValue * 2 + (italic ? 1 : 0)
+          -            guard index < GGFonts.resolvedFaces.count else {
+          +            guard index < faces.count else {
+                           return nil
+                       }
+          -            let face = GGFonts.resolvedFaces[index]
+          +            let face = faces[index]
+                       guard let base = UIFont(name: face.name, size: size) else {
+                           return nil
+                       }
+          @@ -354,7 +380,7 @@ enum GGFonts {
+                   let font = UIFont(descriptor: descriptor, size: size)
+           
+                   GGFonts.cacheLock.lock()
+          -        GGFonts.cache[key] = font
+          +        if version == GGFonts.revision { GGFonts.cache[key] = font }
+                   GGFonts.cacheLock.unlock()
+                   return font
+               }
+          diff --git a/Ghostgram/Features/Appearance/Sources/GGAppearanceModule.swift b/Ghostgram/Features/Appearance/Sources/GGAppearanceModule.swift
+          index 02c1687..a01c8d6 100644
+          --- a/Ghostgram/Features/Appearance/Sources/GGAppearanceModule.swift
+          +++ b/Ghostgram/Features/Appearance/Sources/GGAppearanceModule.swift
+          @@ -16,6 +16,7 @@ public enum GGAppearanceModule {
+                   GGAppearanceMigration.register()
+           
+                   GGFonts.register()
+          +        MGStudio.registerFonts()
+                   GGCustomFonts.registerProvider()
+                   GGAppearanceTheme.register()
+                   GGAmoledKeyboard.register()
+          diff --git a/Ghostgram/Features/Appearance/Sources/Menu/GGAppearanceMenu.swift b/Ghostgram/Features/Appearance/Sources/Menu/GGAppearanceMenu.swift
+          index daf2994..dc0b142 100644
+          --- a/Ghostgram/Features/Appearance/Sources/Menu/GGAppearanceMenu.swift
+          +++ b/Ghostgram/Features/Appearance/Sources/Menu/GGAppearanceMenu.swift
+          @@ -74,6 +74,11 @@ enum GGAppearanceMenu {
+           
+               private static func registerMessages() {
+                   let tab = GGMenuTabID.appearanceMessages
+          +        GGMenuRegistry.register(GGMenuRow(id: "mg.studio", section: .main(of: tab), order: 50, title: { "Студия MG" }, kind: .action({ context in
+          +            let studio = MGStudio(style: .insetGrouped)
+          +            studio.menu = context
+          +            context.presentNative(UINavigationController(rootViewController: studio))
+          +        })))
+           
+                   GGMenuRegistry.register(GGMenuRow(
+                       id: "appearance.messages.preview",
+          diff --git a/Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift b/Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift
+          new file mode 100644
+          index 0000000..8dea718
+          --- /dev/null
+          +++ b/Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift
+          @@ -0,0 +1,188 @@
+          +import Foundation
+          +import UIKit
+          +import CoreText
+          +import UserNotifications
+          +import Display
+          +import GGCore
+          +import GGSettingsUI
+          +import GGHooks
+          +import GGAppearanceSettings
+          +
+          +final class MGStudio: UITableViewController {
+          +    var menu: GGMenuContext?
+          +    private let prefs = UserDefaults.standard
+          +    private let sections = ["Уведомления", "Оформление", "Движение", "Звуки в приложении", "Настройки"]
+          +    private let labels = [
+          +        ["Проверить и включить", "Тест через 6 секунд", "Локальные в фоне"],
+          +        ["Шрифты", "Форма и прозрачность", "Градиент «Север»", "RGB под шапкой чатов", "Снег и фон", "Бейдж под островом"],
+          +        ["Анимация печати и панели", "Быстрые переходы", "Логотип при запуске", "Отклик при отправке"],
+          +        ["Отправка", "Входящие"],
+          +        ["Сбросить эффекты MG"]
+          +    ]
+          +    private let sounds = ["Стандартный", "Кристалл", "Капля", "Без звука"]
+          +    private let keys = ["mg.sent", "mg.received"]
+          +    private let switches = ["02": "mg.local", "21": "mg.fast", "22": "mg.splashOff", "23": "mg.haptic"]
+          +
+          +    override func viewDidLoad() {
+          +        super.viewDidLoad()
+          +        title = "Студия MG"
+          +        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(closeStudio))
+          +    }
+          +    @objc private func closeStudio() { dismiss(animated: true) }
+          +    override func numberOfSections(in tableView: UITableView) -> Int { return labels.count }
+          +    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { return labels[section].count }
+          +    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { return sections[section] }
+          +    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+          +        switch section {
+          +        case 0: return "Тест проверяет только показ уведомлений. Локальные срабатывают без регистрации APNs, пока iOS позволяет приложению получать сообщения в фоне. Текст скрыт."
+          +        case 1: return "Нажмите на скачанный TTF или OTF в чате, чтобы примерить шрифт."
+          +        case 3: return "Нажмите для смены звука. Учитываются общие настройки звука приложения."
+          +        default: return nil
+          +        }
+          +    }
+          +    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+          +        let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
+          +        cell.textLabel?.text = labels[indexPath.section][indexPath.row]
+          +        cell.textLabel?.numberOfLines = 0
+          +        let id = String(indexPath.section) + String(indexPath.row)
+          +        var on: Bool?
+          +        if let key = switches[id] { on = prefs.bool(forKey: key) != (id == "22") }
+          +        if id == "12" { on = GGAppearanceSettings.mgGradient.value }
+          +        if id == "13" { on = GGAppearanceSettings.mgRGB.value }
+          +        if let on {
+          +            cell.accessoryType = on ? .checkmark : .none
+          +            cell.accessibilityValue = on ? "Включено" : "Выключено"
+          +        } else if indexPath.section == 3 {
+          +            cell.detailTextLabel?.text = sounds[prefs.integer(forKey: keys[indexPath.row]) & 3]
+          +        } else if id == "40" {
+          +            cell.textLabel?.textColor = .systemRed
+          +        } else { cell.accessoryType = .disclosureIndicator }
+          +        return cell
+          +    }
+          +    private func go(_ tab: GGMenuTabID) {
+          +        let target = menu
+          +        dismiss(animated: true) { target?.open(tab: tab) }
+          +    }
+          +    private func info(_ text: String) {
+          +        let alert = UIAlertController(title: "MigrantGram", message: text, preferredStyle: .alert)
+          +        alert.addAction(UIAlertAction(title: "ОК", style: .default))
+          +        present(alert, animated: true)
+          +    }
+          +    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+          +        tableView.deselectRow(at: indexPath, animated: true)
+          +        let id = String(indexPath.section) + String(indexPath.row)
+          +        if let key = switches[id] { prefs.set(!prefs.bool(forKey: key), forKey: key) }
+          +        switch id {
+          +        case "00", "01": checkPush(test: id == "01")
+          +        case "10": go(GGAppearanceMenu.fontTab)
+          +        case "11": go(GGAppearanceMenu.bubblesTab)
+          +        case "12": GGAppearanceSettings.mgGradient.set(!GGAppearanceSettings.mgGradient.value)
+          +        case "13": GGAppearanceSettings.mgRGB.set(!GGAppearanceSettings.mgRGB.value)
+          +        case "14": go(.appearanceThemeBackground)
+          +        case "15": go(.appearanceIcons)
+          +        case "20": go(.appearancePanels)
+          +        case "30", "31":
+          +            let key = keys[indexPath.row]
+          +            prefs.set(((prefs.integer(forKey: key) & 3) + 1) % 4, forKey: key)
+          +        case "40":
+          +            let prompt = UIAlertController(title: "Сбросить эффекты и звуки MG?", message: "Шрифты, темы и уведомления сохранятся.", preferredStyle: .alert)
+          +            prompt.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+          +            prompt.addAction(UIAlertAction(title: "Сбросить", style: .destructive) { [weak self] _ in
+          +                guard let self else { return }
+          +                for key in self.keys + ["mg.fast", "mg.splashOff", "mg.haptic"] { self.prefs.removeObject(forKey: key) }
+          +                GGAppearanceSettings.mgRGB.reset()
+          +                GGAppearanceSettings.mgGradient.reset()
+          +                self.tableView.reloadData()
+          +            })
+          +            present(prompt, animated: true)
+          +        default: break
+          +        }
+          +        tableView.reloadData()
+          +    }
+          +    private func checkPush(test: Bool) {
+          +        let center = UNUserNotificationCenter.current()
+          +        center.requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] allowed, error in
+          +            DispatchQueue.main.async {
+          +                guard let self else { return }
+          +                guard allowed, error == nil else {
+          +                    self.info("Проверьте разрешение в Настройки iPhone → Уведомления → MigrantGram.")
+          +                    return
+          +                }
+          +                if test {
+          +                    let body = UNMutableNotificationContent()
+          +                    body.title = "MigrantGram"
+          +                    body.body = "Локальный тест MG"
+          +                    body.sound = .default
+          +                    let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 6, repeats: false)
+          +                    center.add(UNNotificationRequest(identifier: "mg.test", content: body, trigger: trigger)) { [weak self] failure in
+          +                        DispatchQueue.main.async { self?.info(failure == nil ? "Заблокируйте экран на 6 секунд." : "Тест не удалось запланировать.") }
+          +                    }
+          +                } else {
+          +                    UIApplication.shared.registerForRemoteNotifications()
+          +                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+          +                        guard let self else { return }
+          +                        let code = self.prefs.string(forKey: "mg.pushError")
+          +                        let status = UIApplication.shared.isRegisteredForRemoteNotifications ? "Регистрация APNs есть. Проверьте доставку сообщением со второго аккаунта." : "Регистрация APNs пока не подтверждена." + (code.map { " Последняя ошибка " + $0 } ?? "")
+          +                        self.info("Разрешение получено. " + status)
+          +                    }
+          +                }
+          +            }
+          +        }
+          +    }
+          +
+          +    static func registerFonts() {
+          +        GGChatScreenHooks.openDocument.register({ request in
+          +            let ext = (request.fileName as NSString).pathExtension.lowercased()
+          +            guard ["ttf", "otf"].contains(ext), Thread.isMainThread,
+          +                  var host = request.controller?.view.window?.rootViewController else { return false }
+          +            let url = URL(fileURLWithPath: request.path)
+          +            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0, size <= 12 * 1024 * 1024,
+          +                  let faces = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor], let face = faces.first else { return false }
+          +            while let top = host.presentedViewController { host = top }
+          +            let sample = CTFontCreateWithFontDescriptor(face, 23, nil) as UIFont
+          +            let preview = MGFontPreview()
+          +            preview.sample = sample
+          +            preview.file = url
+          +            host.present(UINavigationController(rootViewController: preview), animated: true)
+          +            return true
+          +        }, order: 100)
+          +    }
+          +}
+          +
+          +private final class MGFontPreview: UIViewController {
+          +    var sample: UIFont?
+          +    var file: URL?
+          +    override func viewDidLoad() {
+          +        super.viewDidLoad()
+          +        title = sample?.familyName
+          +        view.backgroundColor = .systemBackground
+          +        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+          +        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Применить", style: .plain, target: self, action: #selector(applyFont))
+          +        let label = UILabel()
+          +        label.text = "Привет, это MigrantGram!\nAa Бб Ёё • 0123456789\nКак тебе этот шрифт?"
+          +        label.font = sample
+          +        label.numberOfLines = 0
+          +        label.textAlignment = .center
+          +        label.frame = view.bounds.insetBy(dx: 18, dy: 0)
+          +        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+          +        view.addSubview(label)
+          +    }
+          +    @objc private func cancel() { dismiss(animated: true) }
+          +    @objc private func applyFont() {
+          +        guard let file else { return }
+          +        navigationItem.rightBarButtonItem?.isEnabled = false
+          +        GGCustomFonts.importFont(at: file) { [weak self] result in
+          +            guard let self else { return }
+          +            let message: String
+          +            switch result {
+          +            case .added: self.dismiss(animated: true); return
+          +            case .tooMany: message = "Удалите один из своих шрифтов в настройках."
+          +            case .notAFont: message = "Файл не удалось прочитать."
+          +            }
+          +            self.navigationItem.rightBarButtonItem?.isEnabled = true
+          +            let alert = UIAlertController(title: "Шрифт", message: message, preferredStyle: .alert)
+          +            alert.addAction(UIAlertAction(title: "ОК", style: .default))
+          +            self.present(alert, animated: true)
+          +        }
+          +    }
+          +}
+          diff --git a/Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift b/Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift
+          index 640f0a3..163b8b1 100644
+          --- a/Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift
+          +++ b/Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift
+          @@ -193,6 +193,17 @@ enum GGAppearanceTheme {
+                       }
+                   }
+           
+          +        if snapshot.mgGradient {
+          +            let outgoing = chat.message.outgoing
+          +            let bubble = outgoing.bubble
+          +            var white: CGFloat = 0
+          +            outgoing.primaryTextColor.getWhite(&white, alpha: nil)
+          +            let colors: [UIColor] = white > 0.5
+          +                ? [UIColor(red: 0.21, green: 0.22, blue: 0.65, alpha: 1), UIColor(red: 0.05, green: 0.37, blue: 0.53, alpha: 1)]
+          +                : [UIColor(red: 0.83, green: 0.81, blue: 1, alpha: 1), UIColor(red: 0.69, green: 0.95, blue: 1, alpha: 1)]
+          +            let tinted = bubble.withUpdated(withWallpaper: bubble.withWallpaper.withUpdated(fill: colors), withoutWallpaper: bubble.withoutWallpaper.withUpdated(fill: colors))
+          +            chat = chat.withUpdated(message: chat.message.withUpdated(outgoing: outgoing.withUpdated(bubble: tinted)))
+          +        }
+                   let result = PresentationTheme(name: source.name, index: source.index, referenceTheme: source.referenceTheme, overallDarkAppearance: source.overallDarkAppearance, intro: source.intro, passcode: source.passcode, rootController: rootController, list: list, chatList: chatList, chat: chat, actionSheet: actionSheet, contextMenu: contextMenu, inAppNotification: inAppNotification, chart: source.chart, preview: source.preview)
+                   result.starGift = source.starGift
+                   result.forceSync = source.forceSync
+          diff --git a/Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift b/Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift
+          index 0fa1247..d5969d3 100644
+          --- a/Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift
+          +++ b/Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift
+          @@ -95,6 +95,10 @@ struct GGBadgeDocument: Codable, Equatable {
+           /// `render.png` is the flattened badge, written once on save — the window and the selection grid
+           /// only ever load that file (once, cached).
+           final class GGBadgeStore {
+          +    private static let mgBadge = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 22)).image { _ in
+          +        UIImage(bundleImageName: "GGInterface/IslandBadgeGhostgram")?.draw(in: CGRect(x: 0, y: 1, width: 20, height: 20))
+          +        ("MigrantGram" as NSString).draw(at: CGPoint(x: 23, y: 4), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 11), .foregroundColor: UIColor.white])
+          +    }
+               static let shared = GGBadgeStore()
+           
+               private let documentsPromise = Promise<[GGBadgeDocument]>()
+          @@ -152,7 +156,7 @@ final class GGBadgeStore {
+               /// The flattened badge of a selection: the bundled Ghostgram badge or a saved one.
+               func image(selection: String) -> UIImage? {
+                   if !GGBadgeStore.isValidId(selection) {
+          -            return UIImage(bundleImageName: "GGInterface/IslandBadgeGhostgram")
+          +            return GGBadgeStore.mgBadge
+                   }
+                   if let cached = self.renders.with({ $0[selection] }) {
+                       return cached
+          @@ -162,7 +166,7 @@ final class GGBadgeStore {
+                   }
+                   let path = (directory as NSString).appendingPathComponent("render.png")
+                   guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), let image = UIImage(data: data, scale: 3.0) else {
+          -            return UIImage(bundleImageName: "GGInterface/IslandBadgeGhostgram")
+          +            return GGBadgeStore.mgBadge
+                   }
+                   let _ = self.renders.modify { current in
+                       var updated = current
+          diff --git a/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift b/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift
+          index b2ba889..8fd9a7e 100644
+          --- a/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift
+          +++ b/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift
+          @@ -46,6 +46,19 @@ final class GGIslandBadge {
+                       return
+                   }
+                   self.window = window
+          +        if !UIAccessibility.isReduceMotionEnabled && !UserDefaults.standard.bool(forKey: "mg.splashOff") {
+          +            let host = window.hostView.containerView
+          +            let logo = UIImageView(image: UIImage(bundleImageName: "GGInterface/IslandBadgeGhostgram"))
+          +            logo.bounds = CGRect(x: 0, y: 0, width: 88, height: 88)
+          +            logo.center = CGPoint(x: host.bounds.midX, y: host.bounds.midY)
+          +            logo.layer.cornerRadius = 20
+          +            logo.clipsToBounds = true
+          +            host.addSubview(logo)
+          +            UIView.animate(withDuration: 0.55, delay: 0.22, options: [.curveEaseIn], animations: {
+          +                logo.transform = CGAffineTransform(scaleX: 1.35, y: 1.35)
+          +                logo.alpha = 0
+          +            }, completion: { _ in logo.removeFromSuperview() })
+          +        }
+                   // Telegram shows its badge only once the root controller exists (`setForceBadgeHidden`,
+                   // after a 0.4 s delay), i.e. after this point.
+                   window.badgeView.image = nil
+          diff --git a/submodules/Display/Source/Navigation/NavigationController.swift b/submodules/Display/Source/Navigation/NavigationController.swift
+          index 7d86584..243b07f 100644
+          --- a/submodules/Display/Source/Navigation/NavigationController.swift
+          +++ b/submodules/Display/Source/Navigation/NavigationController.swift
+          @@ -1822,7 +1822,7 @@ open class NavigationController: UINavigationController, ContainableController,
+                       return controller
+                   }
+                   if let layout = self.validLayout {
+          -            self.updateContainers(layout: layout, transition: animated ? .animated(duration: 0.5, curve: .spring) : .immediate, completion: { [weak self] in
+          +            self.updateContainers(layout: layout, transition: animated ? .animated(duration: UserDefaults.standard.bool(forKey: "mg.fast") ? 0.26 : 0.5, curve: .spring) : .immediate, completion: { [weak self] in
+                           self?.notifyAccessibilityScreenChanged()
+                           completion()
+                       })
+          diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
+          index 53f46ba..58bb5fb 100644
+          --- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
+          +++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
+          @@ -6763,6 +6763,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+               /// the schedule picker, the send menu; the field empties later, on the history's next update). Dictation tells a send
+               /// that went from one the chat stopped by it.
+               public func textMessageEnqueued() {
+          +        if UserDefaults.standard.bool(forKey: "mg.haptic") {
+          +            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+          +        }
+                   self.dictationStorage?.liveTextEnqueued()
+               }
+           
+          diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
+          index 61cf420..83dce8a 100644
+          --- a/submodules/TelegramUI/Sources/AppDelegate.swift
+          +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
+          @@ -2273,12 +2273,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+               }
+               
+               func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+          -        Logger.shared.log("App \(self.episodeId)", "register for notifications: didRegisterForRemoteNotificationsWithDeviceToken (deviceToken: \(hexString(deviceToken)))")
+          +        UserDefaults.standard.removeObject(forKey: "mg.pushError")
+                   self.notificationTokenPromise.set(.single(deviceToken))
+               }
+               
+               func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+          -        Logger.shared.log("App \(self.episodeId)", "register for notifications: didFailToRegisterForRemoteNotificationsWithError (error: \(error))")
+          +        UserDefaults.standard.set((error as NSError).code, forKey: "mg.pushError")
+               }
+               
+               func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+          diff --git a/submodules/TelegramUI/Sources/ApplicationContext.swift b/submodules/TelegramUI/Sources/ApplicationContext.swift
+          index c292750..9e8573e 100644
+          --- a/submodules/TelegramUI/Sources/ApplicationContext.swift
+          +++ b/submodules/TelegramUI/Sources/ApplicationContext.swift
+          @@ -1,4 +1,5 @@
+           import Foundation
+          +import UserNotifications
+           import UIKit
+           import Intents
+           import TelegramPresentationData
+          @@ -330,6 +331,21 @@ final class AuthorizedApplicationContext {
+                           return
+                       }
+           
+          +            if let owner = self, UIApplication.shared.applicationState == .background,
+          +               !UIApplication.shared.isRegisteredForRemoteNotifications, UserDefaults.standard.bool(forKey: "mg.local") {
+          +                for (batch, _, enabled, _) in messageList where enabled {
+          +                    guard let msg = batch.first, msg.flags.contains(.Incoming), msg.id.peerId != owner.context.account.peerId,
+          +                          !msg.attributes.contains(where: { ($0 as? NotificationInfoMessageAttribute)?.flags.contains(.muted) == true }) else { continue }
+          +                    let mode = GGNotificationFilter.inAppDecision(message: msg, accountId: owner.context.account.id)
+          +                    guard mode != .disabled else { continue }
+          +                    let content = UNMutableNotificationContent()
+          +                    content.title = "MigrantGram"
+          +                    content.body = "Новое сообщение"
+          +                    if mode != .silent { content.sound = .default }
+          +                    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "mg.incoming", content: content, trigger: nil), withCompletionHandler: nil)
+          +                    break
+          +                }
+          +            }
+                       if let strongSelf = self, let (messages, _, notify, threadData) = messageList.last, let firstMessage = messages.first {
+                           if UIApplication.shared.applicationState == .active {
+                               let chatLocation: NavigateToChatControllerParams.Location
+          diff --git a/submodules/TelegramUI/Sources/ServiceSoundManager.swift b/submodules/TelegramUI/Sources/ServiceSoundManager.swift
+          index 363c12e..f587018 100644
+          --- a/submodules/TelegramUI/Sources/ServiceSoundManager.swift
+          +++ b/submodules/TelegramUI/Sources/ServiceSoundManager.swift
+          @@ -13,7 +13,42 @@ private func loadSystemSoundFromBundle(name: String) -> SystemSoundID? {
+               return nil
+           }
+           
+          +private func mgChime(_ index: Int) -> SystemSoundID? {
+          +    let url = FileManager.default.temporaryDirectory.appendingPathComponent("mg-chime-" + String(index) + ".wav")
+          +    let count = 5292
+          +    var wav = Data()
+          +    func put(_ value: Int, _ bytes: Int) {
+          +        for i in 0 ..< bytes { wav.append(UInt8(truncatingIfNeeded: value >> (8 * i))) }
+          +    }
+          +    wav.append(contentsOf: "RIFF".utf8)
+          +    put(36 + 2 * count, 4)
+          +    wav.append(contentsOf: "WAVEfmt ".utf8)
+          +    for pair in [(16,4), (1,2), (1,2), (22050,4), (44100,4), (2,2), (16,2)] { put(pair.0, pair.1) }
+          +    wav.append(contentsOf: "data".utf8)
+          +    put(count * 2, 4)
+          +    for frame in 0 ..< count {
+          +        let t = Double(frame) / 22050
+          +        let phase = 2 * Double.pi * t
+          +        let note = index == 1 ? sin(phase * 880) + 0.4 * sin(phase * 1320) : sin(phase * (530 + 650 * t))
+          +        let envelope = min(1.0, t * 400) * exp(-20 * t)
+          +        put(Int(12000 * note * envelope), 2)
+          +    }
+          +    do { try wav.write(to: url, options: .atomic) } catch { return nil }
+          +    var sound: SystemSoundID = 0
+          +    guard AudioServicesCreateSystemSoundID(url as CFURL, &sound) == noErr else { return nil }
+          +    return sound
+          +}
+          +
+           public final class ServiceSoundManager {
+          +    private lazy var mgSounds = [mgChime(1), mgChime(2)]
+          +
+          +    private func playMG(_ key: String, fallback: SystemSoundID?) {
+          +        let choice = UserDefaults.standard.integer(forKey: key) & 3
+          +        if choice == 3 { return }
+          +        let sound = choice == 0 ? fallback : (mgSounds[choice - 1] ?? fallback)
+          +        if let sound { AudioServicesPlaySystemSound(sound) }
+          +    }
+          +
+               private let queue = Queue()
+               private var messageDeliverySound: SystemSoundID?
+               private var incomingMessageSound: SystemSoundID?
+          @@ -27,17 +62,13 @@ public final class ServiceSoundManager {
+               
+               public func playMessageDeliveredSound() {
+                   self.queue.async {
+          -            if let messageDeliverySound = self.messageDeliverySound {
+          -                AudioServicesPlaySystemSound(messageDeliverySound)
+          -            }
+          +            self.playMG("mg.sent", fallback: self.messageDeliverySound)
+                   }
+               }
+               
+               public func playIncomingMessageSound() {
+                   self.queue.async {
+          -            if let incomingMessageSound = self.incomingMessageSound {
+          -                AudioServicesPlaySystemSound(incomingMessageSound)
+          -            }
+          +            self.playMG("mg.received", fallback: self.incomingMessageSound)
+                   }
+               }
+               
+          MGPATCH
+          git apply --check "$patchfile"
+          git apply "$patchfile"
+          xcrun swiftc -frontend -parse Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift Ghostgram/Features/Appearance/Sources/ChatList/GGChatListDecor.swift Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift Ghostgram/Features/Appearance/Sources/GGAppearanceModule.swift Ghostgram/Features/Appearance/Sources/Menu/GGAppearanceMenu.swift Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift submodules/Display/Source/Navigation/NavigationController.swift submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift submodules/TelegramUI/Sources/AppDelegate.swift submodules/TelegramUI/Sources/ApplicationContext.swift submodules/TelegramUI/Sources/ServiceSoundManager.swift
       - name: Build MigrantGram IPA
         script: |
           #!/bin/bash
