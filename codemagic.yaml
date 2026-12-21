@@ -1,6 +1,6 @@
 workflows:
   winter:
-    name: MigrantGram Winter 1.1
+    name: MigrantGram Winter 1.1 Metal
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -16,6 +16,16 @@ workflows:
           xcodebuild -version | grep -E '^Xcode 27[.]1([.]|$)'
           : "${TELEGRAM_API_ID:?Missing TELEGRAM_API_ID}" "${TELEGRAM_API_HASH:?Missing TELEGRAM_API_HASH}" "${IPA_PASSWORD:?Missing IPA_PASSWORD}"
           test -s migrantgram-winter.yml
+          probe="$(mktemp -d)"
+          printf '%s\n' 'kernel void mg_probe() {}' > "$probe/test.metal"
+          check_metal() {
+            xcrun --sdk iphoneos metal -c "$probe/test.metal" -o "$probe/test.air"
+          }
+          if ! check_metal >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          check_metal
+          test -s "$probe/test.air"
           git submodule update --init --recursive --jobs 4
       - name: Prepare private storage fallback
         script: |
