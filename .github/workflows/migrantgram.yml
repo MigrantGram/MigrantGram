@@ -19,6 +19,41 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Prepare private storage fallback
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("submodules/TelegramUI/Sources/AppDelegate.swift")
+          s = p.read_text()
+          lookup = "FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)"
+          old = "        let maybeAppGroupUrl = " + lookup
+          bg = "        configuration.sharedContainerIdentifier = appGroupName"
+          if s.count(old) != 1 or s.count(bg) != 1:
+              raise SystemExit("Unexpected AppDelegate layout")
+          new = """        let maybeAppGroupUrl: URL? = {
+                      let fm = FileManager.default
+                      if let shared = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroupName) {
+                          return shared
+                      }
+                      do {
+                          let support = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                          var local = support.appendingPathComponent("MigrantGramLocal", isDirectory: true)
+                          try fm.createDirectory(at: local, withIntermediateDirectories: true, attributes: nil)
+                          var flags = URLResourceValues()
+                          flags.isExcludedFromBackup = true
+                          try local.setResourceValues(flags)
+                          return local
+                      } catch {
+                          NSLog("MigrantGram: local storage initialization failed")
+                          return nil
+                      }
+                  }()"""
+          s = s.replace(old, new).replace(bg, "        if " + lookup + " != nil {\n    " + bg + "\n        }")
+          p.write_text(s)
+          PY
+          xcrun swiftc -frontend -parse submodules/TelegramUI/Sources/AppDelegate.swift
+
       - name: Prepare Mac
         run: |
           xcodebuild -version
@@ -101,7 +136,7 @@ jobs:
       - name: Save encrypted IPA
         uses: actions/upload-artifact@v4
         with:
-          name: MigrantGram-1.0
+          name: MigrantGram-1.0-localfix
           path: build-output/ipa/MigrantGram.zip
           retention-days: 1
           if-no-files-found: error
