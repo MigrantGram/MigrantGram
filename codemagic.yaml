@@ -1,6 +1,6 @@
 workflows:
   winter:
-    name: MigrantGram Winter 1.1 Metal
+    name: MigrantGram Winter 1.1 Metal + ccache
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -212,6 +212,17 @@ workflows:
         script: |
           #!/bin/bash
           set -euo pipefail
+          command -v ccache >/dev/null || brew install ccache
+          cache_bin="$(dirname "$(command -v ccache)")"
+          PATH="/bin:/usr/bin:/usr/local/bin:$cache_bin" ccache --version
+          python3 - "$cache_bin" <<'PYTHON'
+          import pathlib, shlex, sys
+          p = pathlib.Path("third-party/td/build-td-bazel.sh")
+          lines = p.read_text().splitlines(keepends=True)
+          lines.insert(1, 'export PATH=' + shlex.quote(sys.argv[1]) + ':"$PATH"\nccache --version || exit 127\n')
+          p.write_text(''.join(lines))
+          PYTHON
+          bash -n third-party/td/build-td-bazel.sh
           echo >> .bazelrc
           echo 'build --//Telegram:disableProvisioningProfiles' >> .bazelrc
           echo 'build --features=disable_legacy_signing' >> .bazelrc
