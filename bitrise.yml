@@ -269,7 +269,7 @@ workflows:
                 if i not in (0,3):
                     for key in ("TELEGRAM_API_ID","TELEGRAM_API_HASH"): env.pop(key,None)
                 with tempfile.NamedTemporaryFile("w") as f:
-                    f.write("\n".join(line[10:] for line in body.splitlines()).rstrip("\n")+"\n")
+                    f.write("\n".join((line if i == 6 and not line.strip() else line[10:]) for line in body.splitlines()).rstrip("\n")+"\n")
                     f.flush()
                     subprocess.run(["/bin/bash",f.name],env=env,check=True)
             PY
