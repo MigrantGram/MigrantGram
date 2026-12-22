@@ -1,6 +1,6 @@
 workflows:
   winter:
-    name: MigrantGram 1.2 Studio
+    name: MigrantGram 1.3 Studio
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -209,7 +209,7 @@ workflows:
               render(f,struct.unpack('>I',f.read_bytes()[16:20])[0])
           PY
           xcrun swiftc -frontend -parse Ghostgram/GGSettingsUI/Sources/{Screens/GGMenuScreen,Screens/GGSettingsDataScreens,Style/GGMenuIcons}.swift Ghostgram/GGCore/Sources/Strings/Generated/GGStringsData.swift
-      - name: Apply MG Studio 1.2 and check Swift syntax
+      - name: Apply MG Studio 1.3 and check Swift syntax
         script: |
           #!/bin/bash
           set -euo pipefail
@@ -271,58 +271,6 @@ workflows:
                    result.amoled = GGAppearanceSettings.amoled.value
                    result.amoledKeyboard = GGAppearanceSettings.amoledKeyboard.value
                    result.hideSeparators = GGAppearanceSettings.hideSeparators.value
-          diff --git a/Ghostgram/Features/Appearance/Sources/ChatList/GGChatListDecor.swift b/Ghostgram/Features/Appearance/Sources/ChatList/GGChatListDecor.swift
-          index ad863d5..a276d86 100644
-          --- a/Ghostgram/Features/Appearance/Sources/ChatList/GGChatListDecor.swift
-          +++ b/Ghostgram/Features/Appearance/Sources/ChatList/GGChatListDecor.swift
-          @@ -53,6 +53,7 @@ enum GGChatListDecor {
-           private final class GGChatListHeaderDecor {
-               private static var key: UInt8 = 0
-           
-          +    private let spectrum = CAGradientLayer()
-               private weak var barView: ChatListNavigationBar.View?
-               private let bandView = GGEdgeBandView(edge: .top)
-               private let snowView = GGSnowView(frame: CGRect(), kind: .header)
-          @@ -65,11 +66,29 @@ private final class GGChatListHeaderDecor {
-                   self.bandView.isHidden = true
-                   self.snowView.isHidden = true
-           
-          -        self.disposable = (combineLatest(GGEdgeDecorSettings.signal, GGBackgroundDecorSettings.signal, GGSystemState.reducesMotion, GGChatListDecor.theme)
-          -        |> deliverOnMainQueue).start(next: { [weak self] edges, background, reducesMotion, theme in
-          +        self.disposable = (combineLatest(GGEdgeDecorSettings.signal, GGBackgroundDecorSettings.signal, GGSystemState.reducesMotion, GGChatListDecor.theme, GGAppearanceSettings.mgRGB.signal)
-          +        |> deliverOnMainQueue).start(next: { [weak self] edges, background, reducesMotion, theme, rgb in
-                       guard let self else {
-                           return
-                       }
-          +            self.spectrum.removeAllAnimations()
-          +            self.spectrum.removeFromSuperlayer()
-          +            if rgb {
-          +                let layer = self.spectrum
-          +                let stops = [UIColor.systemPink.cgColor, UIColor.systemPurple.cgColor, UIColor.systemBlue.cgColor, UIColor.systemTeal.cgColor]
-          +                layer.colors = stops
-          +                layer.startPoint = CGPoint(x: 0, y: 0.5)
-          +                layer.endPoint = CGPoint(x: 1, y: 0.5)
-          +                self.barView?.layer.addSublayer(layer)
-          +                if !reducesMotion {
-          +                    let shift = CABasicAnimation(keyPath: "colors")
-          +                    shift.toValue = Array(stops.reversed())
-          +                    shift.duration = 3
-          +                    shift.autoreverses = true
-          +                    shift.repeatCount = .infinity
-          +                    layer.add(shift, forKey: "mg.rgb")
-          +                }
-          +            }
-                       self.state = (edges, background, reducesMotion, theme)
-                       self.apply()
-                   })
-          @@ -92,6 +111,7 @@ private final class GGChatListHeaderDecor {
-               }
-           
-               private func apply() {
-          +        self.spectrum.frame = CGRect(x: 0, y: max(0, self.size.height - 2), width: self.size.width, height: 2)
-                   guard let barView = self.barView, let (edges, background, reducesMotion, theme) = self.state, self.size.width > 0.0 else {
-                       return
-                   }
           diff --git a/Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift b/Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift
           index bc9ddaa..860ca48 100644
           --- a/Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift
@@ -500,11 +448,12 @@ workflows:
                        id: "appearance.messages.preview",
           diff --git a/Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift b/Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift
           new file mode 100644
-          index 0000000..8dea718
+          index 0000000..d118091
           --- /dev/null
           +++ b/Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift
-          @@ -0,0 +1,188 @@
+          @@ -0,0 +1,300 @@
           +import Foundation
+          +import Security
           +import UIKit
           +import CoreText
           +import UserNotifications
@@ -519,15 +468,15 @@ workflows:
           +    private let prefs = UserDefaults.standard
           +    private let sections = ["Уведомления", "Оформление", "Движение", "Звуки в приложении", "Настройки"]
           +    private let labels = [
-          +        ["Проверить и включить", "Тест через 6 секунд", "Локальные в фоне"],
-          +        ["Шрифты", "Форма и прозрачность", "Градиент «Север»", "RGB под шапкой чатов", "Снег и фон", "Бейдж под островом"],
-          +        ["Анимация печати и панели", "Быстрые переходы", "Логотип при запуске", "Отклик при отправке"],
+          +        ["Проверить и включить", "Тест через 6 секунд", "Локальные в фоне", "Keep Alive · до 20 с", "Настроить Bark", "Уведомления Bark", "Проверить Bark", "Удалить ключ Bark"],
+          +        ["Шрифты", "Форма и прозрачность", "Градиент «Север»", "RGB под строкой состояния", "Снег и фон", "Бейдж под островом"],
+          +        ["Взлёт букв", "Быстрые переходы", "Логотип при запуске", "Отклик при отправке", "Искры при удалении", "Другие эффекты панелей"],
           +        ["Отправка", "Входящие"],
           +        ["Сбросить эффекты MG"]
           +    ]
           +    private let sounds = ["Стандартный", "Кристалл", "Капля", "Без звука"]
           +    private let keys = ["mg.sent", "mg.received"]
-          +    private let switches = ["02": "mg.local", "21": "mg.fast", "22": "mg.splashOff", "23": "mg.haptic"]
+          +    private let switches = ["03": "mg.keep", "20": "mg.rise", "24": "mg.spark", "02": "mg.local", "21": "mg.fast", "22": "mg.splashOff", "23": "mg.haptic"]
           +
           +    override func viewDidLoad() {
           +        super.viewDidLoad()
@@ -540,7 +489,7 @@ workflows:
           +    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { return sections[section] }
           +    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
           +        switch section {
-          +        case 0: return "Тест проверяет только показ уведомлений. Локальные срабатывают без регистрации APNs, пока iOS позволяет приложению получать сообщения в фоне. Текст скрыт."
+          +        case 0: return "Тест проверяет только показ уведомлений. Локальные срабатывают без регистрации APNs, пока iOS позволяет приложению получать сообщения в фоне. Keep Alive запрашивает время у iOS при сворачивании, кроме режима энергосбережения. Bark отправляет общий сигнал, если MG получил сообщение в фоне. При работающих push возможны повторы."
           +        case 1: return "Нажмите на скачанный TTF или OTF в чате, чтобы примерить шрифт."
           +        case 3: return "Нажмите для смены звука. Учитываются общие настройки звука приложения."
           +        default: return nil
@@ -553,6 +502,7 @@ workflows:
           +        let id = String(indexPath.section) + String(indexPath.row)
           +        var on: Bool?
           +        if let key = switches[id] { on = prefs.bool(forKey: key) != (id == "22") }
+          +        if id == "05" { on = prefs.bool(forKey: "mg.bark") }
           +        if id == "12" { on = GGAppearanceSettings.mgGradient.value }
           +        if id == "13" { on = GGAppearanceSettings.mgRGB.value }
           +        if let on {
@@ -583,10 +533,26 @@ workflows:
           +        case "10": go(GGAppearanceMenu.fontTab)
           +        case "11": go(GGAppearanceMenu.bubblesTab)
           +        case "12": GGAppearanceSettings.mgGradient.set(!GGAppearanceSettings.mgGradient.value)
-          +        case "13": GGAppearanceSettings.mgRGB.set(!GGAppearanceSettings.mgRGB.value)
+          +        case "13":
+          +            let next = !GGAppearanceSettings.mgRGB.value
+          +            GGAppearanceSettings.mgRGB.set(next)
+          +            prefs.set(next, forKey: "mg.statusRGB")
+          +            NotificationCenter.default.post(name: Notification.Name("mg.line"), object: nil)
           +        case "14": go(.appearanceThemeBackground)
           +        case "15": go(.appearanceIcons)
-          +        case "20": go(.appearancePanels)
+          +        case "25": go(.appearancePanels)
+          +        case "04": configureBark()
+          +        case "05":
+          +            if prefs.bool(forKey: "mg.bark") { prefs.set(false, forKey: "mg.bark") }
+          +            else if MGBark.key() != nil { prefs.set(true, forKey: "mg.bark") }
+          +            else { configureBark() }
+          +        case "06":
+          +            MGBark.send(test: true) { [weak self] ok in
+          +                self?.info(ok ? "Bark принял тест. Проверьте уведомления Bark." : "Проверьте ключ Bark и подключение к сети.")
+          +            }
+          +        case "07":
+          +            prefs.set(false, forKey: "mg.bark")
+          +            if !MGBark.erase() { info("Не удалось удалить ключ из связки ключей.") }
           +        case "30", "31":
           +            let key = keys[indexPath.row]
           +            prefs.set(((prefs.integer(forKey: key) & 3) + 1) % 4, forKey: key)
@@ -595,8 +561,10 @@ workflows:
           +            prompt.addAction(UIAlertAction(title: "Отмена", style: .cancel))
           +            prompt.addAction(UIAlertAction(title: "Сбросить", style: .destructive) { [weak self] _ in
           +                guard let self else { return }
-          +                for key in self.keys + ["mg.fast", "mg.splashOff", "mg.haptic"] { self.prefs.removeObject(forKey: key) }
+          +                for key in self.keys + ["mg.rise", "mg.spark", "mg.fast", "mg.splashOff", "mg.haptic"] { self.prefs.removeObject(forKey: key) }
           +                GGAppearanceSettings.mgRGB.reset()
+          +                self.prefs.removeObject(forKey: "mg.statusRGB")
+          +                NotificationCenter.default.post(name: Notification.Name("mg.line"), object: nil)
           +                GGAppearanceSettings.mgGradient.reset()
           +                self.tableView.reloadData()
           +            })
@@ -636,7 +604,31 @@ workflows:
           +        }
           +    }
           +
+          +    private func configureBark() {
+          +        let alert = UIAlertController(title: "Bark", message: "Вставьте ключ или ссылку https://api.day.app/… из Bark. При включении на api.day.app отправятся ключ, время запроса и общий сигнал без текста переписки. Ключ хранится в связке ключей iPhone.", preferredStyle: .alert)
+          +        alert.addTextField { field in
+          +            field.isSecureTextEntry = true
+          +            field.autocapitalizationType = .none
+          +            field.autocorrectionType = .no
+          +            field.placeholder = "Ключ или ссылка Bark"
+          +        }
+          +        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+          +        alert.addAction(UIAlertAction(title: "Сохранить и включить", style: .default) { [weak self, weak alert] _ in
+          +            let input = alert?.textFields?.first?.text ?? ""
+          +            if MGBark.save(input) {
+          +                self?.prefs.set(true, forKey: "mg.bark")
+          +                self?.tableView.reloadData()
+          +            } else {
+          +                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.info("Проверьте ключ Bark или доступ к связке ключей.") }
+          +            }
+          +        })
+          +        present(alert, animated: true)
+          +    }
+          +
           +    static func registerFonts() {
+          +        _ = MGBark.listener
+          +        UserDefaults.standard.set(GGAppearanceSettings.mgRGB.value, forKey: "mg.statusRGB")
+          +        NotificationCenter.default.post(name: Notification.Name("mg.line"), object: nil)
           +        GGChatScreenHooks.openDocument.register({ request in
           +            let ext = (request.fileName as NSString).pathExtension.lowercased()
           +            guard ["ttf", "otf"].contains(ext), Thread.isMainThread,
@@ -690,6 +682,74 @@ workflows:
           +            alert.addAction(UIAlertAction(title: "ОК", style: .default))
           +            self.present(alert, animated: true)
           +        }
+          +    }
+          +}
+          +
+          +private enum MGBark {
+          +    static let listener = NotificationCenter.default.addObserver(forName: Notification.Name("mg.bark.incoming"), object: nil, queue: .main) { _ in
+          +        guard UserDefaults.standard.bool(forKey: "mg.bark") else { return }
+          +        send(test: false) { ok in
+          +            if !ok && UIApplication.shared.applicationState == .background && UserDefaults.standard.bool(forKey: "mg.local") {
+          +                let content = UNMutableNotificationContent()
+          +                content.title = "MigrantGram"
+          +                content.body = "Новое сообщение"
+          +                content.sound = .default
+          +                UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "mg.incoming", content: content, trigger: nil), withCompletionHandler: nil)
+          +            }
+          +        }
+          +    }
+          +    private static var query: [String: Any] {
+          +        return [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "MigrantGram.Bark", kSecAttrAccount as String: "push"]
+          +    }
+          +    static func key() -> String? {
+          +        var q = query
+          +        q[kSecReturnData as String] = true
+          +        var result: CFTypeRef?
+          +        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+          +        return String(data: data, encoding: .utf8)
+          +    }
+          +    static func erase() -> Bool {
+          +        let status = SecItemDelete(query as CFDictionary)
+          +        return status == errSecSuccess || status == errSecItemNotFound
+          +    }
+          +    static func save(_ raw: String) -> Bool {
+          +        var token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+          +        if token.hasPrefix("https://api.day.app/") {
+          +            guard let url = URL(string: token), let part = url.pathComponents.dropFirst().first else { return false }
+          +            token = part
+          +        }
+          +        guard token.range(of: "^[a-zA-Z0-9_-]{8,128}$", options: .regularExpression) != nil else { return false }
+          +        let values: [String: Any] = [kSecValueData as String: Data(token.utf8), kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+          +        let result = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+          +        if result != errSecItemNotFound { return result == errSecSuccess }
+          +        let item = query.merging(values) { _, new in new }
+          +        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+          +    }
+          +    private static var last = Date.distantPast
+          +    static func send(test: Bool, completion: @escaping (Bool) -> Void) {
+          +        guard let token = key(), let url = URL(string: "https://api.day.app/push") else { completion(false); return }
+          +        if !test {
+          +            guard Date().timeIntervalSince(last) > 3 else { return }
+          +            last = Date()
+          +        }
+          +        var request = URLRequest(url: url, timeoutInterval: 8)
+          +        request.httpMethod = "POST"
+          +        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+          +        let fields = ["device_key": token, "title": "MigrantGram", "body": test ? "Тест Bark" : "Новое сообщение", "isArchive": "0"]
+          +        request.httpBody = try? JSONSerialization.data(withJSONObject: fields)
+          +        let session = URLSession(configuration: .ephemeral, delegate: MGNoRedirect(), delegateQueue: nil)
+          +        session.dataTask(with: request) { data, response, _ in
+          +            let json = (try? JSONSerialization.jsonObject(with: data ?? Data())) as? [String: Any]
+          +            let success = (response as? HTTPURLResponse)?.statusCode == 200 && (json?["code"] as? Int) == 200
+          +            DispatchQueue.main.async { completion(success) }
+          +        }.resume()
+          +        session.finishTasksAndInvalidate()
+          +    }
+          +}
+          +
+          +private final class MGNoRedirect: NSObject, URLSessionTaskDelegate {
+          +    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+          +        completionHandler(nil)
           +    }
           +}
           diff --git a/Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift b/Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift
@@ -748,13 +808,24 @@ workflows:
                    let _ = self.renders.modify { current in
                        var updated = current
           diff --git a/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift b/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift
-          index b2ba889..8fd9a7e 100644
+          index b2ba889..18e4e25 100644
           --- a/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift
           +++ b/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift
-          @@ -46,6 +46,19 @@ final class GGIslandBadge {
+          @@ -46,6 +46,30 @@ final class GGIslandBadge {
                        return
                    }
                    self.window = window
+          +        let line = MGStatusLine(frame: .zero)
+          +        let root = window.hostView.containerView
+          +        line.translatesAutoresizingMaskIntoConstraints = false
+          +        root.addSubview(line)
+          +        NSLayoutConstraint.activate([
+          +            line.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+          +            line.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+          +            line.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+          +            line.heightAnchor.constraint(equalToConstant: 2)
+          +        ])
+          +        line.refresh()
           +        if !UIAccessibility.isReduceMotionEnabled && !UserDefaults.standard.bool(forKey: "mg.splashOff") {
           +            let host = window.hostView.containerView
           +            let logo = UIImageView(image: UIImage(bundleImageName: "GGInterface/IslandBadgeGhostgram"))
@@ -771,6 +842,46 @@ workflows:
                    // Telegram shows its badge only once the root controller exists (`setForceBadgeHidden`,
                    // after a 0.4 s delay), i.e. after this point.
                    window.badgeView.image = nil
+          @@ -192,3 +216,39 @@ private final class GGIslandBadgeHostView: UIView {
+                   self.imageView.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - badgeSize.width) / 2.0), y: top), size: badgeSize)
+               }
+           }
+          +
+          +private final class MGStatusLine: UIView {
+          +    private let stripe = CAGradientLayer()
+          +    override init(frame: CGRect) {
+          +        super.init(frame: frame)
+          +        isUserInteractionEnabled = false
+          +        layer.zPosition = 100
+          +        clipsToBounds = true
+          +        stripe.startPoint = CGPoint(x: 0, y: 0.5)
+          +        stripe.endPoint = CGPoint(x: 1, y: 0.5)
+          +        let c = [UIColor.systemPink.cgColor, UIColor.systemPurple.cgColor, UIColor.systemBlue.cgColor, UIColor.systemTeal.cgColor]
+          +        stripe.colors = c + c + [c[0]]
+          +        layer.addSublayer(stripe)
+          +        for name in [Notification.Name("mg.line"), UIAccessibility.reduceMotionStatusDidChangeNotification] {
+          +            NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: name, object: nil)
+          +        }
+          +    }
+          +    required init?(coder: NSCoder) { return nil }
+          +    override func layoutSubviews() {
+          +        super.layoutSubviews()
+          +        stripe.frame = CGRect(x: 0, y: 0, width: bounds.width * 2, height: bounds.height)
+          +        refresh()
+          +    }
+          +    @objc func refresh() {
+          +        stripe.removeAllAnimations()
+          +        isHidden = !UserDefaults.standard.bool(forKey: "mg.statusRGB")
+          +        if !isHidden && !UIAccessibility.isReduceMotionEnabled && bounds.width > 0 {
+          +            let motion = CABasicAnimation(keyPath: "transform.translation.x")
+          +            motion.fromValue = 0
+          +            motion.toValue = -bounds.width
+          +            motion.duration = 4
+          +            motion.repeatCount = .infinity
+          +            stripe.add(motion, forKey: "flow")
+          +        }
+          +    }
+          +}
           diff --git a/submodules/Display/Source/Navigation/NavigationController.swift b/submodules/Display/Source/Navigation/NavigationController.swift
           index 7d86584..243b07f 100644
           --- a/submodules/Display/Source/Navigation/NavigationController.swift
@@ -785,10 +896,73 @@ workflows:
                            completion()
                        })
           diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
-          index 53f46ba..58bb5fb 100644
+          index 53f46ba..5316f2a 100644
           --- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
           +++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
-          @@ -6763,6 +6763,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+          @@ -4886,6 +4886,54 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+                   parentController.present(tooltipController, in: .current)
+               }
+               
+          +    private var mgLength = 0
+          +
+          +    private func mgAnimateEdit(_ input: UIView) {
+          +        guard let text = input as? UITextView else { return }
+          +        let length = text.textStorage.length
+          +        let delta = length - mgLength
+          +        mgLength = length
+          +        guard text.isFirstResponder, text.markedTextRange == nil, !UIAccessibility.isReduceMotionEnabled,
+          +              let selection = text.selectedTextRange, selection.isEmpty, let parent = text.superview else { return }
+          +        let end = text.offset(from: text.beginningOfDocument, to: selection.end)
+          +        let caret = text.convert(text.caretRect(for: selection.end), to: parent)
+          +        if delta < 0 && delta >= -4 && UserDefaults.standard.bool(forKey: "mg.spark") {
+          +            for i in 0..<8 {
+          +                let angle = CGFloat(i) * .pi / 4
+          +                let dot = UIView(frame: CGRect(x: 0, y: 0, width: 3, height: 3))
+          +                dot.layer.cornerRadius = 1.5
+          +                dot.backgroundColor = [UIColor.systemOrange, .systemPink, .systemYellow, .systemTeal][i % 4]
+          +                dot.isUserInteractionEnabled = false
+          +                dot.center = CGPoint(x: caret.midX, y: caret.midY)
+          +                parent.addSubview(dot)
+          +                UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseOut], animations: {
+          +                    dot.center.x += cos(angle) * 17
+          +                    dot.center.y += sin(angle) * 14 - 3
+          +                    dot.alpha = 0
+          +                }, completion: { _ in dot.removeFromSuperview() })
+          +            }
+          +        } else if delta > 0 && delta <= 4 && end >= delta && end <= length && UserDefaults.standard.bool(forKey: "mg.rise") {
+          +            let range = (text.textStorage.string as NSString).rangeOfComposedCharacterSequence(at: end - 1)
+          +            guard range.length == delta, NSMaxRange(range) == end,
+          +                  let start = text.position(from: selection.end, offset: -delta),
+          +                  let span = text.textRange(from: start, to: selection.end) else { return }
+          +            let rect = text.convert(text.firstRect(for: span), to: parent)
+          +            guard rect.width > 0, rect.width < 80, rect.height < 80 else { return }
+          +            let letter = UILabel(frame: rect.insetBy(dx: -2, dy: 0))
+          +            letter.textAlignment = .center
+          +            letter.font = text.textStorage.attribute(.font, at: end - 1, effectiveRange: nil) as? UIFont ?? text.font
+          +            letter.textColor = text.textStorage.attribute(.foregroundColor, at: end - 1, effectiveRange: nil) as? UIColor ?? text.textColor
+          +            letter.text = (text.textStorage.string as NSString).substring(with: range)
+          +            letter.isAccessibilityElement = false
+          +            letter.transform = CGAffineTransform(translationX: 0, y: 13).scaledBy(x: 0.75, y: 0.75)
+          +            parent.addSubview(letter)
+          +            UIView.animate(withDuration: 0.19, delay: 0, options: [.curveEaseOut], animations: {
+          +                letter.transform = .identity
+          +                letter.alpha = 0
+          +            }, completion: { _ in letter.removeFromSuperview() })
+          +        }
+          +    }
+          +
+               public func chatInputTextNodeDidUpdateText() {
+                   if self.ignoreChatInputTextNodeDidUpdateText {
+                       return
+          @@ -4903,6 +4951,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+                       self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
+                       self.interfaceInteraction?.updateInputLanguage({ _ in return self.richTextInputNode?.primaryLanguage })
+                       self.updateTextNodeText(animated: true)
+          +            if let editor = richTextInputNode.inputView as? UITextView { self.mgAnimateEdit(editor) }
+                       // GHOST: typing animation, counters (GGInputPanelHooks.textDidChange)
+                       GGInputPanelHooks.notifyTextDidChange(panel: self, context: self.context)
+                   }
+          @@ -6763,6 +6812,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                /// the schedule picker, the send menu; the field empties later, on the history's next update). Dictation tells a send
                /// that went from one the chat stopped by it.
                public func textMessageEnqueued() {
@@ -799,10 +973,20 @@ workflows:
                }
            
           diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-          index 61cf420..83dce8a 100644
+          index 61cf420..355c931 100644
           --- a/submodules/TelegramUI/Sources/AppDelegate.swift
           +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
-          @@ -2273,12 +2273,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+          @@ -2167,7 +2167,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+                       if !sharedApplicationContext.sharedContext.energyUsageSettings.extendBackgroundWork {
+                           extendNow = false
+                       }
+          -            sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 2.0, extendNow: extendNow)
+          +            let mgExtend = UserDefaults.standard.bool(forKey: "mg.keep") && !ProcessInfo.processInfo.isLowPowerModeEnabled
+          +            sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: mgExtend ? 20.0 : 2.0, extendNow: extendNow || mgExtend)
+                       
+                       let _ = (sharedApplicationContext.sharedContext.activeAccountContexts
+                        |> take(1)
+          @@ -2273,12 +2274,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                }
                
                func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
@@ -818,7 +1002,7 @@ workflows:
                
                func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
           diff --git a/submodules/TelegramUI/Sources/ApplicationContext.swift b/submodules/TelegramUI/Sources/ApplicationContext.swift
-          index c292750..9e8573e 100644
+          index c292750..0fb5e05 100644
           --- a/submodules/TelegramUI/Sources/ApplicationContext.swift
           +++ b/submodules/TelegramUI/Sources/ApplicationContext.swift
           @@ -1,4 +1,5 @@
@@ -827,17 +1011,22 @@ workflows:
            import UIKit
            import Intents
            import TelegramPresentationData
-          @@ -330,6 +331,21 @@ final class AuthorizedApplicationContext {
+          @@ -330,6 +331,26 @@ final class AuthorizedApplicationContext {
                            return
                        }
            
           +            if let owner = self, UIApplication.shared.applicationState == .background,
-          +               !UIApplication.shared.isRegisteredForRemoteNotifications, UserDefaults.standard.bool(forKey: "mg.local") {
+          +               (UserDefaults.standard.bool(forKey: "mg.bark") || (!UIApplication.shared.isRegisteredForRemoteNotifications && UserDefaults.standard.bool(forKey: "mg.local"))) {
           +                for (batch, _, enabled, _) in messageList where enabled {
           +                    guard let msg = batch.first, msg.flags.contains(.Incoming), msg.id.peerId != owner.context.account.peerId,
           +                          !msg.attributes.contains(where: { ($0 as? NotificationInfoMessageAttribute)?.flags.contains(.muted) == true }) else { continue }
           +                    let mode = GGNotificationFilter.inAppDecision(message: msg, accountId: owner.context.account.id)
           +                    guard mode != .disabled else { continue }
+          +                    if UserDefaults.standard.bool(forKey: "mg.bark") && mode != .silent {
+          +                        NotificationCenter.default.post(name: Notification.Name("mg.bark.incoming"), object: nil)
+          +                        break
+          +                    }
+          +                    guard UserDefaults.standard.bool(forKey: "mg.local"), !UIApplication.shared.isRegisteredForRemoteNotifications else { continue }
           +                    let content = UNMutableNotificationContent()
           +                    content.title = "MigrantGram"
           +                    content.body = "Новое сообщение"
@@ -919,7 +1108,7 @@ workflows:
           MGPATCH
           git apply --check "$patchfile"
           git apply "$patchfile"
-          xcrun swiftc -frontend -parse Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift Ghostgram/Features/Appearance/Sources/ChatList/GGChatListDecor.swift Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift Ghostgram/Features/Appearance/Sources/GGAppearanceModule.swift Ghostgram/Features/Appearance/Sources/Menu/GGAppearanceMenu.swift Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift submodules/Display/Source/Navigation/NavigationController.swift submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift submodules/TelegramUI/Sources/AppDelegate.swift submodules/TelegramUI/Sources/ApplicationContext.swift submodules/TelegramUI/Sources/ServiceSoundManager.swift
+          xcrun swiftc -frontend -parse Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift Ghostgram/Features/Appearance/Sources/GGAppearanceModule.swift Ghostgram/Features/Appearance/Sources/Menu/GGAppearanceMenu.swift Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift submodules/Display/Source/Navigation/NavigationController.swift submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift submodules/TelegramUI/Sources/AppDelegate.swift submodules/TelegramUI/Sources/ApplicationContext.swift submodules/TelegramUI/Sources/ServiceSoundManager.swift
       - name: Build MigrantGram IPA
         script: |
           #!/bin/bash
