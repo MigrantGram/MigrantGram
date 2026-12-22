@@ -1,6 +1,6 @@
 workflows:
   winter:
-    name: MigrantGram 1.3 Studio
+    name: MigrantGram 2.0 Material • Preview
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -209,7 +209,7 @@ workflows:
               render(f,struct.unpack('>I',f.read_bytes()[16:20])[0])
           PY
           xcrun swiftc -frontend -parse Ghostgram/GGSettingsUI/Sources/{Screens/GGMenuScreen,Screens/GGSettingsDataScreens,Style/GGMenuIcons}.swift Ghostgram/GGCore/Sources/Strings/Generated/GGStringsData.swift
-      - name: Apply MG Studio 1.3 and check Swift syntax
+      - name: Apply MG Studio 2.0 and check Swift syntax
         script: |
           #!/bin/bash
           set -euo pipefail
@@ -217,43 +217,46 @@ workflows:
           trap 'rm -f "$patchfile"' EXIT
           cat > "$patchfile" <<'MGPATCH'
           diff --git a/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift b/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift
-          index ba210e1..7ab5047 100644
+          index ba210e1..c1e2409 100644
           --- a/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift
           +++ b/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift
-          @@ -12,7 +12,9 @@ public enum GGAppearanceSettings {
+          @@ -12,7 +12,10 @@ public enum GGAppearanceSettings {
            
                /// `GGFontFamily.rawValue`; "system" = Telegram's font. Or "custom:<file>" — a font the user
                /// added (owner 2026-10-27, `customFonts`). Any other value reads as "system".
           -    public static let fontFamily = GGSetting<String>("appearance.font.family", default: "system", flags: [.requiresRestart])
           +    public static let fontFamily = GGSetting<String>("appearance.font.family", default: "system")
+          +    public static let mgTint = GGSetting<String>("appearance.mg.tint", default: "")
           +    public static let mgGradient = GGSetting<Bool>("appearance.mg.gradient", default: false)
           +    public static let mgRGB = GGSetting<Bool>("appearance.mg.rgb", default: false)
                /// Fonts the user added from Files, in the order added: "<file name>\t<family name>". The files
                /// live in the app's container (Application Support/ghostgram/appearance/userFonts).
                /// Not exported: the files stay on this device.
-          @@ -159,6 +161,8 @@ public enum GGAppearanceSettings {
+          @@ -159,6 +162,9 @@ public enum GGAppearanceSettings {
                /// Touches every declaration so the registry knows them before export, search and migrations.
                public static func declare() {
                    let _ = GGAppearanceSettings.fontFamily
+          +        let _ = GGAppearanceSettings.mgTint
           +        let _ = GGAppearanceSettings.mgGradient
           +        let _ = GGAppearanceSettings.mgRGB
                    let _ = GGAppearanceSettings.customFonts
                    let _ = GGAppearanceSettings.bubbleEditor
                    let _ = GGAppearanceSettings.bubbleIncomingRadius
           diff --git a/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift b/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift
-          index 6de2862..272bed8 100644
+          index 6de2862..1244232 100644
           --- a/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift
           +++ b/Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift
-          @@ -106,6 +106,8 @@ public struct GGAppearanceSnapshot: Equatable {
+          @@ -106,6 +106,9 @@ public struct GGAppearanceSnapshot: Equatable {
                public var authorOnlineIndicator = false
                public var exactLastSeen = false
                public var tripleTapDelete: GGTripleTapDelete = .off
           +    public var mgFont = "system"
+          +    public var mgTint = ""
           +    public var mgGradient = false
                public var noSelectionBlur = false
                /// 0.5…2.
                public var stickerScale: Double = 1.0
-          @@ -127,7 +129,7 @@ public struct GGAppearanceSnapshot: Equatable {
+          @@ -127,7 +130,7 @@ public struct GGAppearanceSnapshot: Equatable {
            
                /// The parts that change the theme's colors or images (the rest only needs a relayout).
                public var changesThemeColors: Bool {
@@ -262,11 +265,12 @@ workflows:
                        return true
                    }
                    if self.readCheckRGB != nil || self.unreadCheckRGB != nil {
-          @@ -179,6 +181,8 @@ public struct GGAppearanceSnapshot: Equatable {
+          @@ -179,6 +182,9 @@ public struct GGAppearanceSnapshot: Equatable {
                static func make(double: (GGSetting<Double>) -> Double = { $0.value }) -> GGAppearanceSnapshot {
                    var result = GGAppearanceSnapshot()
            
           +        result.mgFont = GGAppearanceSettings.fontFamily.value
+          +        result.mgTint = GGAppearanceSettings.mgTint.value
           +        result.mgGradient = GGAppearanceSettings.mgGradient.value
                    result.amoled = GGAppearanceSettings.amoled.value
                    result.amoledKeyboard = GGAppearanceSettings.amoledKeyboard.value
@@ -446,12 +450,523 @@ workflows:
            
                    GGMenuRegistry.register(GGMenuRow(
                        id: "appearance.messages.preview",
+          diff --git a/Ghostgram/Features/Appearance/Sources/Menu/MGDesigner.swift b/Ghostgram/Features/Appearance/Sources/Menu/MGDesigner.swift
+          new file mode 100644
+          index 0000000..8be00b1
+          --- /dev/null
+          +++ b/Ghostgram/Features/Appearance/Sources/Menu/MGDesigner.swift
+          @@ -0,0 +1,503 @@
+          +import PhotosUI
+          +import GGCore
+          +import UIKit
+          +import Foundation
+          +import GGAppearanceSettings
+          +
+          +private typealias MGPrefs = GGAppearanceSettings
+          +
+          +struct MGDesign: Codable {
+          +    var style = 0
+          +    var hex = "9472FF"
+          +    var radius = 16
+          +    var incoming = 12
+          +    var padding = 12
+          +    var width = 92
+          +    var opacity = 100
+          +    var rim = 0
+          +    var thickness = 1
+          +    var glass = false
+          +    var tails = false
+          +    var gradient = true
+          +    var checks = true
+          +    var active = true
+          +    var originalCheck: String?
+          +    var originalRim: String?
+          +    var originalTint: String?
+          +    var originalTransparency: Double?
+          +    private static let store = UserDefaults.standard
+          +    static func current() -> MGDesign {
+          +        var d = MGDesign()
+          +        d.style = min(2, max(0, store.integer(forKey: "mg.style")))
+          +        d.originalTint = MGPrefs.mgTint.value
+          +        if ggAppearanceParseColor(MGPrefs.mgTint.value) != nil { d.hex = MGPrefs.mgTint.value.replacingOccurrences(of: "#", with: "") }
+          +        d.originalCheck = MGPrefs.readCheckColor.value
+          +        d.originalRim = MGPrefs.bubbleOutlineColor.value
+          +        d.originalTransparency = MGPrefs.bubbleGlassTransparency.value
+          +        d.active = MGPrefs.bubbleEditor.value
+          +        d.radius = Int(MGPrefs.bubbleOutgoingRadius.value)
+          +        d.incoming = Int(MGPrefs.bubbleIncomingRadius.value)
+          +        d.padding = Int(MGPrefs.bubblePadding.value)
+          +        d.width = Int(MGPrefs.bubbleWidth.value)
+          +        d.opacity = Int(MGPrefs.bubbleBackgroundOpacity.value)
+          +        d.rim = Int(MGPrefs.bubbleOutlineOpacity.value)
+          +        d.thickness = Int(MGPrefs.bubbleOutlineWidth.value * 2)
+          +        d.glass = MGPrefs.bubbleStyle.value == "glass"
+          +        d.tails = !MGPrefs.bubbleHideTails.value
+          +        d.gradient = MGPrefs.mgGradient.value
+          +        d.checks = !MGPrefs.readCheckColor.value.isEmpty
+          +        return d
+          +    }
+          +    var valid: Bool {
+          +        guard (0...2).contains(style), hex.count == 6, ggAppearanceParseColor(hex) != nil,
+          +              (0...16).contains(radius), (0...16).contains(incoming), (0...24).contains(padding),
+          +              (40...100).contains(width), (0...100).contains(opacity), (0...100).contains(rim),
+          +              (1...6).contains(thickness), (0...100).contains(originalTransparency ?? 0) else { return false }
+          +        return [originalTint, originalCheck, originalRim].compactMap { $0 }.allSatisfy { $0.isEmpty || ggAppearanceParseColor($0) != nil }
+          +    }
+          +    var color: UIColor {
+          +        let rgb = ggAppearanceParseColor(hex) ?? 0x9472FF
+          +        return UIColor(red: CGFloat(rgb >> 16)/255, green: CGFloat((rgb >> 8) & 255)/255, blue: CGFloat(rgb & 255)/255, alpha: 1)
+          +    }
+          +    func apply() {
+          +        guard valid else { return }
+          +        store.set(style, forKey: "mg.style")
+          +        MGPrefs.bubbleIncomingRadius.set(Double(incoming))
+          +        MGPrefs.bubbleOutgoingRadius.set(Double(radius))
+          +        MGPrefs.bubblePadding.set(Double(padding))
+          +        MGPrefs.bubbleWidth.set(Double(width))
+          +        MGPrefs.bubbleBackgroundOpacity.set(Double(opacity))
+          +        MGPrefs.bubbleOutlineOpacity.set(Double(rim))
+          +        MGPrefs.bubbleOutlineWidth.set(Double(thickness)/2)
+          +        MGPrefs.bubbleOutlineColor.set(originalRim ?? hex)
+          +        MGPrefs.bubbleStyle.set(glass ? "glass" : "solid")
+          +        MGPrefs.bubbleGlassTransparency.set(originalTransparency ?? Double(100 - opacity))
+          +        MGPrefs.bubbleHideTails.set(!tails)
+          +        MGPrefs.readCheckColor.set(originalCheck ?? (checks ? hex : ""))
+          +        MGPrefs.mgTint.set(originalTint ?? hex)
+          +        MGPrefs.mgGradient.set(gradient)
+          +        MGPrefs.bubbleEditor.set(active)
+          +    }
+          +    static func load(_ key: String) -> MGDesign? {
+          +        guard let data = store.data(forKey: "mg." + key), let result = try? JSONDecoder().decode(MGDesign.self, from: data), result.valid else { return nil }
+          +        return result
+          +    }
+          +    func save(_ key: String) {
+          +        if valid, let data = try? JSONEncoder().encode(self) { Self.store.set(data, forKey: "mg." + key) }
+          +    }
+          +    private static var observers: [NSObjectProtocol] = []
+          +    private static func schedule() {
+          +        guard store.bool(forKey: "mg.autoTheme") else { return }
+          +        let hour = Calendar.current.component(.hour, from: Date())
+          +        let slot = (7..<21).contains(hour) ? "day" : "night"
+          +        if store.string(forKey: "mg.lastSlot") != slot, let theme = load(slot) {
+          +            theme.apply()
+          +            store.set(slot, forKey: "mg.lastSlot")
+          +        }
+          +    }
+          +    static func observe() {
+          +        guard observers.isEmpty else { return }
+          +        for event in [UIApplication.didBecomeActiveNotification, UIApplication.significantTimeChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange, Notification.Name("mg.schedule")] {
+          +            observers.append(NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { _ in
+          +                MGDesign.schedule()
+          +                NotificationCenter.default.post(name: Notification.Name("mg.line"), object: nil)
+          +            })
+          +        }
+          +        schedule()
+          +    }
+          +}
+          +
+          +final class MGDesigner: UIViewController {
+          +    private let prefs = UserDefaults.standard
+          +    private let scroll = UIScrollView()
+          +    private let stack = UIStackView()
+          +    private let hero = UIView()
+          +    private let outgoing = UILabel()
+          +    private let incoming = UILabel()
+          +    private let caption = UILabel()
+          +    private var draft = MGDesign.current()
+          +    private var actions: [() -> Void] = []
+          +    private let names = ["Material", "Glass", "Neon"]
+          +    override func viewDidLoad() {
+          +        super.viewDidLoad()
+          +        title = "MG • Оформление"
+          +        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Применить", style: .done, target: self, action: #selector(commit))
+          +        view.backgroundColor = .systemGroupedBackground
+          +        for child in [hero, scroll] {
+          +            child.translatesAutoresizingMaskIntoConstraints = false
+          +            view.addSubview(child)
+          +        }
+          +        hero.layer.cornerRadius = 28
+          +        hero.clipsToBounds = true
+          +        for label in [caption, outgoing, incoming] {
+          +            label.font = .systemFont(ofSize: 14, weight: .medium)
+          +            label.textAlignment = .center
+          +            label.clipsToBounds = true
+          +            label.adjustsFontSizeToFitWidth = true
+          +            hero.addSubview(label)
+          +        }
+          +        caption.textColor = .white
+          +        caption.font = .boldSystemFont(ofSize: 12)
+          +        incoming.text = "Как тебе такой стиль?"
+          +        incoming.backgroundColor = UIColor.white.withAlphaComponent(0.15)
+          +        incoming.textColor = .white
+          +        stack.axis = .vertical
+          +        stack.spacing = 9
+          +        stack.translatesAutoresizingMaskIntoConstraints = false
+          +        scroll.addSubview(stack)
+          +        let safe = view.safeAreaLayoutGuide
+          +        NSLayoutConstraint.activate([
+          +            hero.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16), hero.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+          +            hero.topAnchor.constraint(equalTo: safe.topAnchor, constant: 6), hero.heightAnchor.constraint(equalToConstant: 148),
+          +            scroll.leadingAnchor.constraint(equalTo: safe.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+          +            scroll.topAnchor.constraint(equalTo: hero.bottomAnchor, constant: 8), scroll.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+          +            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
+          +            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
+          +            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
+          +            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
+          +            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -28)
+          +        ])
+          +        build()
+          +    }
+          +    override func viewDidLayoutSubviews() {
+          +        super.viewDidLayoutSubviews()
+          +        preview()
+          +    }
+          +    private func preview() {
+          +        let w = hero.bounds.width
+          +        guard w > 50 else { return }
+          +        hero.backgroundColor = draft.style == 2 ? .black : UIColor(red: 0.11, green: 0.095, blue: 0.16, alpha: 1)
+          +        caption.frame = CGRect(x: 12, y: 9, width: w - 24, height: 20)
+          +        caption.text = names[draft.style].uppercased() + "   /   #" + draft.hex.uppercased()
+          +        let width = min(w - 32, w * CGFloat(draft.width) / 135)
+          +        let h = CGFloat(28 + draft.padding / 2)
+          +        incoming.frame = CGRect(x: 14, y: 40, width: width, height: h)
+          +        outgoing.frame = CGRect(x: w - width - 14, y: 92, width: width, height: h)
+          +        incoming.layer.cornerRadius = CGFloat(draft.incoming)
+          +        outgoing.layer.cornerRadius = CGFloat(draft.radius)
+          +        outgoing.text = draft.checks ? "Оставляем!   ✓✓" : "Оставляем!"
+          +        outgoing.backgroundColor = draft.color.withAlphaComponent(CGFloat(draft.opacity)/100)
+          +        var white: CGFloat = 0
+          +        _ = draft.color.getWhite(&white, alpha: nil)
+          +        outgoing.textColor = white * CGFloat(draft.opacity)/100 > 0.58 ? .black : .white
+          +        for label in [incoming, outgoing] {
+          +            label.layer.borderColor = draft.color.withAlphaComponent(CGFloat(draft.rim)/100).cgColor
+          +            label.layer.borderWidth = CGFloat(draft.thickness)/2
+          +        }
+          +    }
+          +    private func heading(_ text: String) {
+          +        let label = UILabel()
+          +        label.text = "  " + text
+          +        label.font = .boldSystemFont(ofSize: 16)
+          +        label.heightAnchor.constraint(equalToConstant: 40).isActive = true
+          +        stack.addArrangedSubview(label)
+          +    }
+          +    private func button(_ text: String, in target: UIStackView? = nil, color: UIColor? = nil, action: @escaping () -> Void) {
+          +        let b = UIButton(type: .system)
+          +        b.tag = actions.count
+          +        actions.append(action)
+          +        b.clipsToBounds = true
+          +        b.addTarget(self, action: #selector(ripple(_:)), for: .touchDown)
+          +        b.addTarget(self, action: #selector(tap(_:)), for: .touchUpInside)
+          +        b.backgroundColor = color ?? .secondarySystemGroupedBackground
+          +        b.setTitle(text, for: .normal)
+          +        b.setTitleColor(color == nil ? .label : .white, for: .normal)
+          +        b.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+          +        b.titleLabel?.adjustsFontSizeToFitWidth = true
+          +        b.layer.cornerRadius = draft.style == 2 ? 12 : 23
+          +        b.heightAnchor.constraint(equalToConstant: 48).isActive = true
+          +        (target ?? stack).addArrangedSubview(b)
+          +    }
+          +    @objc private func ripple(_ button: UIButton) {
+          +        guard !UIAccessibility.isReduceMotionEnabled else { return }
+          +        let wave = UIView(frame: CGRect(x: button.bounds.midX - 9, y: button.bounds.midY - 9, width: 18, height: 18))
+          +        wave.backgroundColor = draft.color.withAlphaComponent(0.35)
+          +        wave.layer.cornerRadius = 9
+          +        wave.isUserInteractionEnabled = false
+          +        button.insertSubview(wave, at: 0)
+          +        let zoom = max(button.bounds.width, button.bounds.height)/15
+          +        UIView.animate(withDuration: 0.38, animations: {
+          +            wave.transform = CGAffineTransform(scaleX: zoom, y: zoom)
+          +            wave.alpha = 0
+          +        }, completion: { _ in wave.removeFromSuperview() })
+          +    }
+          +    @objc private func tap(_ b: UIButton) {
+          +        guard actions.indices.contains(b.tag) else { return }
+          +        let action = actions[b.tag]
+          +        if !UIAccessibility.isReduceMotionEnabled {
+          +            b.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
+          +            UIView.animate(withDuration: 0.24) { b.transform = .identity }
+          +        }
+          +        action()
+          +    }
+          +    private func row() -> UIStackView {
+          +        let r = UIStackView()
+          +        r.distribution = .fillEqually
+          +        r.spacing = 6
+          +        stack.addArrangedSubview(r)
+          +        return r
+          +    }
+          +    private func slider(_ title: String, _ key: WritableKeyPath<MGDesign, Int>, _ range: ClosedRange<Int>) {
+          +        let box = UIStackView()
+          +        box.axis = .vertical
+          +        let label = UILabel()
+          +        label.font = .systemFont(ofSize: 14, weight: .medium)
+          +        label.text = title + "   ·   " + String(draft[keyPath: key])
+          +        box.addArrangedSubview(label)
+          +        let slider = UISlider()
+          +        slider.minimumValue = Float(range.lowerBound)
+          +        slider.maximumValue = Float(range.upperBound)
+          +        slider.value = Float(draft[keyPath: key])
+          +        slider.minimumTrackTintColor = draft.color
+          +        slider.accessibilityLabel = title
+          +        slider.tag = actions.count
+          +        actions.append { [weak self, weak slider, weak label] in
+          +            guard let self, let slider else { return }
+          +            let value = Int(slider.value.rounded())
+          +            self.draft[keyPath: key] = value
+          +            label?.text = title + "   ·   " + String(value)
+          +            self.preview()
+          +        }
+          +        slider.addTarget(self, action: #selector(slide(_:)), for: .valueChanged)
+          +        box.addArrangedSubview(slider)
+          +        stack.addArrangedSubview(box)
+          +    }
+          +    @objc private func slide(_ sender: UISlider) { if actions.indices.contains(sender.tag) { actions[sender.tag]() } }
+          +    private func toggle(_ title: String, _ key: WritableKeyPath<MGDesign, Bool>) {
+          +        button(title + (draft[keyPath: key] ? "   ●" : "   ○")) { [weak self] in
+          +            guard let self else { return }
+          +            self.draft[keyPath: key].toggle()
+          +            self.build()
+          +        }
+          +    }
+          +    private func cycle(_ title: String, _ key: String, _ values: [String]) {
+          +        let index = max(0, prefs.integer(forKey: key)) % values.count
+          +        button(title + "   ·   " + values[index]) { [weak self] in
+          +            guard let self else { return }
+          +            let next = (index + 1) % values.count
+          +            self.prefs.set(next, forKey: key)
+          +            if key == "mg.force" {
+          +                UIImpactFeedbackGenerator(style: next == 2 ? .heavy : (next == 1 ? .medium : .light)).impactOccurred()
+          +            }
+          +            NotificationCenter.default.post(name: Notification.Name("mg.line"), object: nil)
+          +            self.build()
+          +        }
+          +    }
+          +    private func build() {
+          +        for child in stack.arrangedSubviews { child.removeFromSuperview() }
+          +        actions.removeAll()
+          +        let modes = row()
+          +        for i in 0..<3 {
+          +            button(names[i], in: modes, color: draft.style == i ? UIColor(red: 0.38, green: 0.27, blue: 0.69, alpha: 1) : nil) { [weak self] in
+          +                guard let self else { return }
+          +                var theme = MGDesign()
+          +                theme.style = i
+          +                if i == 1 {
+          +                    theme.glass = true
+          +                    theme.hex = "47BADC"
+          +                    theme.rim = 45
+          +                    theme.opacity = 68
+          +                    theme.gradient = false
+          +                    theme.incoming = 16
+          +                } else if i == 2 {
+          +                    theme.hex = "15E6C1"
+          +                    theme.radius = 9
+          +                    theme.incoming = 9
+          +                    theme.rim = 90
+          +                    theme.thickness = 3
+          +                    theme.opacity = 76
+          +                }
+          +                self.draft = theme
+          +                self.build()
+          +            }
+          +        }
+          +        let swatches = row()
+          +        for hex in ["9773FF", "FF628F", "FF953A", "42D9A8", "44A6FF", "D452FF"] {
+          +            var paint = MGDesign()
+          +            paint.hex = hex
+          +            button(hex == draft.hex ? "✓" : "", in: swatches, color: paint.color) { [weak self] in
+          +                self?.draft.hex = hex
+          +                self?.build()
+          +            }
+          +            swatches.arrangedSubviews.last?.accessibilityLabel = "#" + hex
+          +        }
+          +        button("Свой цвет   ·   #" + draft.hex) { [weak self] in self?.enter(badge: false) }
+          +        if #available(iOS 14.0, *) {
+          +            button("Цвет из фотографии") { [weak self] in
+          +                guard let self else { return }
+          +                var config = PHPickerConfiguration()
+          +                config.filter = .images
+          +                config.selectionLimit = 1
+          +                let picker = PHPickerViewController(configuration: config)
+          +                picker.delegate = self
+          +                self.present(picker, animated: true)
+          +            }
+          +        }
+          +        heading("Геометрия сообщений")
+          +        slider("Входящие • радиус", \.incoming, 0...16)
+          +        slider("Исходящие • радиус", \.radius, 0...16)
+          +        slider("Отступ", \.padding, 0...24)
+          +        slider("Ширина, %", \.width, 40...100)
+          +        slider("Непрозрачность, %", \.opacity, 0...100)
+          +        slider("Контур, %", \.rim, 0...100)
+          +        slider("Толщина контура, × 0.5 pt", \.thickness, 1...6)
+          +        toggle("Стекло", \.glass)
+          +        toggle("Градиент", \.gradient)
+          +        toggle("Хвостики", \.tails)
+          +        toggle("Галочки в цвет акцента", \.checks)
+          +        heading("Мои темы")
+          +        for (slot, title) in [("day", "День"), ("night", "Ночь"), ("star", "Любимая")] {
+          +            let pair = row()
+          +            button("↓  " + title, in: pair) { [weak self] in
+          +                guard let self else { return }
+          +                self.cleaned().save(slot)
+          +                self.note("Сохранено • " + title)
+          +            }
+          +            button("Примерить", in: pair) { [weak self] in self?.restore(slot) }
+          +        }
+          +        button("Откатить последнее применение") { [weak self] in self?.undo() }
+          +        button("Скопировать тему") { [weak self] in
+          +            guard let self, let data = try? JSONEncoder().encode(self.cleaned()) else { return }
+          +            UIPasteboard.general.string = "MG2." + data.base64EncodedString()
+          +            self.note("Код темы скопирован.")
+          +        }
+          +        button("Вставить код темы") { [weak self] in self?.pasteTheme() }
+          +        heading("Сразу после нажатия")
+          +        button("День 07:00 • Ночь 21:00   " + (prefs.bool(forKey: "mg.autoTheme") ? "●" : "○")) { [weak self] in
+          +            guard let self else { return }
+          +            let enable = !self.prefs.bool(forKey: "mg.autoTheme")
+          +            if enable && (MGDesign.load("day") == nil || MGDesign.load("night") == nil) { self.note("Сначала сохраните обе темы."); return }
+          +            self.prefs.set(enable, forKey: "mg.autoTheme")
+          +            self.prefs.removeObject(forKey: "mg.lastSlot")
+          +            NotificationCenter.default.post(name: Notification.Name("mg.schedule"), object: nil)
+          +            self.draft = MGDesign.current()
+          +            self.build()
+          +        }
+          +        button("Текст бейджа + выбранный цвет") { [weak self] in self?.enter(badge: true) }
+          +        for (key, name) in [("mg.rise", "Анимация букв"), ("mg.spark", "Искры при удалении"), ("mg.haptic", "Отклик отправки")] {
+          +            button(name + (prefs.bool(forKey: key) ? "   ●" : "   ○")) { [weak self] in
+          +                guard let self else { return }
+          +                self.prefs.set(!self.prefs.bool(forKey: key), forKey: key)
+          +                self.build()
+          +            }
+          +        }
+          +        cycle("Взлёт букв", "mg.motionKind", ["Вверх", "Волна", "Пружина"])
+          +        cycle("Скорость печати", "mg.motionRate", ["Обычно", "Быстро", "Плавно"])
+          +        cycle("Искры", "mg.particles", ["8", "4", "14"])
+          +        cycle("Сила отклика", "mg.force", ["Лёгкий", "Средний", "Сильный"])
+          +        cycle("Атмосфера", "mg.weather", ["Нет", "Дождь", "Звёзды", "Сакура", "Снег"])
+          +        cycle("Плотность", "mg.density", ["Средняя", "Лёгкая", "Высокая"])
+          +        cycle("Скорость RGB", "mg.flow", ["Обычно", "Быстро", "Медленно"])
+          +        for (key, name) in [("mg.eco", "Экономия эффектов"), ("mg.count", "Считать отправки на устройстве")] {
+          +            button(name + (prefs.bool(forKey: key) ? "   ●" : "   ○")) { [weak self] in
+          +                guard let self else { return }
+          +                self.prefs.set(!self.prefs.bool(forKey: key), forKey: key)
+          +                NotificationCenter.default.post(name: Notification.Name("mg.line"), object: nil)
+          +                self.build()
+          +            }
+          +        }
+          +        heading("Отправок с панели • " + String(prefs.integer(forKey: "mg.total")))
+          +        button("Обнулить счётчик") { [weak self] in self?.prefs.removeObject(forKey: "mg.total"); self?.build() }
+          +        preview()
+          +    }
+          +    private func cleaned() -> MGDesign {
+          +        var d = draft
+          +        d.active = true
+          +        d.originalTint = nil
+          +        d.originalCheck = nil
+          +        d.originalRim = nil
+          +        d.originalTransparency = nil
+          +        return d
+          +    }
+          +    @objc private func commit() {
+          +        MGDesign.current().save("previous")
+          +        cleaned().apply()
+          +        note("Тема применена. Откат доступен в разделе «Мои темы».")
+          +    }
+          +    private func undo() {
+          +        guard let old = MGDesign.load("previous") else { note("Сохранённого состояния пока нет."); return }
+          +        MGDesign.current().save("previous")
+          +        old.apply()
+          +        draft = old
+          +        build()
+          +    }
+          +    private func restore(_ slot: String) {
+          +        guard let saved = MGDesign.load(slot) else { note("Слот пока пуст."); return }
+          +        draft = saved
+          +        build()
+          +    }
+          +    private func pasteTheme() {
+          +        guard let text = UIPasteboard.general.string, text.hasPrefix("MG2."), text.utf8.count < 4096, let data = Data(base64Encoded: String(text.dropFirst(4))), let d = try? JSONDecoder().decode(MGDesign.self, from: data), d.valid else { note("Нужен код темы MG2."); return }
+          +        draft = d
+          +        build()
+          +    }
+          +    private func enter(badge: Bool) {
+          +        let alert = UIAlertController(title: badge ? "Бейдж MG" : "Цвет HEX", message: badge ? "До 12 символов. Пустое поле вернёт стандартную надпись и цвет." : "Шесть знаков, например 9472FF", preferredStyle: .alert)
+          +        alert.addTextField { field in field.text = badge ? self.prefs.string(forKey: "mg.label") : self.draft.hex }
+          +        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+          +        alert.addAction(UIAlertAction(title: "Готово", style: .default) { [weak self, weak alert] _ in
+          +            guard let self else { return }
+          +            let text = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+          +            if badge {
+          +                if text.isEmpty {
+          +                    self.prefs.removeObject(forKey: "mg.label")
+          +                    self.prefs.removeObject(forKey: "mg.labelRGB")
+          +                } else {
+          +                    self.prefs.set(String(text.prefix(12)), forKey: "mg.label")
+          +                    self.prefs.set(Int(ggAppearanceParseColor(self.draft.hex) ?? 0xffffff), forKey: "mg.labelRGB")
+          +                }
+          +                NotificationCenter.default.post(name: Notification.Name("mg.badgeRefresh"), object: nil)
+          +            } else if let value = ggAppearanceParseColor(text) {
+          +                self.draft.hex = String(format: "%06X", value)
+          +                self.build()
+          +            } else {
+          +                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { self.note("Неверный HEX.") }
+          +            }
+          +        })
+          +        present(alert, animated: true)
+          +    }
+          +    private func note(_ body: String) {
+          +        let alert = UIAlertController(title: "MG Studio", message: body, preferredStyle: .alert)
+          +        alert.addAction(UIAlertAction(title: "ОК", style: .default))
+          +        present(alert, animated: true)
+          +    }
+          +}
+          +
+          +@available(iOS 14.0, *)
+          +extension MGDesigner: PHPickerViewControllerDelegate {
+          +    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+          +        picker.dismiss(animated: true)
+          +        guard let provider = results.first?.itemProvider else { return }
+          +        _ = provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+          +            guard let image = (object as? UIImage)?.cgImage else {
+          +                DispatchQueue.main.async { self?.note("Не удалось прочитать фото.") }
+          +                return
+          +            }
+          +            let side = 24
+          +            var bytes = [UInt8](repeating: 0, count: side * side * 4)
+          +            let ok = bytes.withUnsafeMutableBytes { raw -> Bool in
+          +                guard let context = CGContext(data: raw.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+          +                context.interpolationQuality = .medium
+          +                context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(side), height: CGFloat(side)))
+          +                return true
+          +            }
+          +            guard ok else { return }
+          +            var weights = [Int: Int]()
+          +            for i in stride(from: 0, to: bytes.count, by: 4) where bytes[i + 3] > 220 {
+          +                let r = Int(bytes[i]), g = Int(bytes[i+1]), b = Int(bytes[i+2])
+          +                let high = max(r, g, b)
+          +                let low = min(r, g, b)
+          +                if high < 45 || low > 226 { continue }
+          +                let code = ((r & 224) << 16) | ((g & 224) << 8) | (b & 224)
+          +                weights[code, default: 0] += 8 + high - low
+          +            }
+          +            let best = weights.max { $0.value < $1.value }?.key
+          +            DispatchQueue.main.async {
+          +                guard let self else { return }
+          +                guard let best else { self.note("Попробуйте фото с более яркими цветами."); return }
+          +                self.draft.hex = String(format: "%06X", best | 0x101010)
+          +                self.build()
+          +            }
+          +        }
+          +    }
+          +}
           diff --git a/Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift b/Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift
           new file mode 100644
-          index 0000000..d118091
+          index 0000000..bdffbc1
           --- /dev/null
           +++ b/Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift
-          @@ -0,0 +1,300 @@
+          @@ -0,0 +1,349 @@
+          +import AccountContext
+          +import TelegramCore
           +import Foundation
           +import Security
           +import UIKit
@@ -468,20 +983,45 @@ workflows:
           +    private let prefs = UserDefaults.standard
           +    private let sections = ["Уведомления", "Оформление", "Движение", "Звуки в приложении", "Настройки"]
           +    private let labels = [
-          +        ["Проверить и включить", "Тест через 6 секунд", "Локальные в фоне", "Keep Alive · до 20 с", "Настроить Bark", "Уведомления Bark", "Проверить Bark", "Удалить ключ Bark"],
-          +        ["Шрифты", "Форма и прозрачность", "Градиент «Север»", "RGB под строкой состояния", "Снег и фон", "Бейдж под островом"],
+          +        ["Проверить и включить", "Тест через 6 секунд", "Локальные в фоне", "Keep Alive · до 20 с", "Настроить Bark", "Уведомления Bark", "Проверить Bark", "Удалить ключ Bark", "Диагностика доставки"],
+          +        ["Шрифты", "Форма и прозрачность", "Градиент сообщений", "RGB под строкой состояния", "Снег и фон", "Бейдж под островом"],
           +        ["Взлёт букв", "Быстрые переходы", "Логотип при запуске", "Отклик при отправке", "Искры при удалении", "Другие эффекты панелей"],
           +        ["Отправка", "Входящие"],
           +        ["Сбросить эффекты MG"]
           +    ]
           +    private let sounds = ["Стандартный", "Кристалл", "Капля", "Без звука"]
-          +    private let keys = ["mg.sent", "mg.received"]
+          +    private var keys: [String] {
+          +        guard let menu else { return ["mg.sent", "mg.received"] }
+          +        return ["mg.sent", "mg.received." + String(describing: menu.context.account.id)]
+          +    }
           +    private let switches = ["03": "mg.keep", "20": "mg.rise", "24": "mg.spark", "02": "mg.local", "21": "mg.fast", "22": "mg.splashOff", "23": "mg.haptic"]
           +
           +    override func viewDidLoad() {
           +        super.viewDidLoad()
-          +        title = "Студия MG"
+          +        title = "Студия MG · 2.0"
+          +        if prefs.object(forKey: keys[1]) == nil { prefs.set(prefs.integer(forKey: "mg.received"), forKey: keys[1]) }
+          +        tableView.rowHeight = UITableView.automaticDimension
+          +        tableView.estimatedRowHeight = 56
+          +        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 116))
+          +        let action = UIButton(type: .system)
+          +        action.frame = header.bounds.insetBy(dx: 18, dy: 8)
+          +        action.autoresizingMask = [.flexibleWidth]
+          +        action.backgroundColor = UIColor(red: 0.83, green: 0.78, blue: 1, alpha: 1)
+          +        action.setTitleColor(UIColor(red: 0.16, green: 0.08, blue: 0.3, alpha: 1), for: .normal)
+          +        action.titleLabel?.font = .boldSystemFont(ofSize: 21)
+          +        action.layer.cornerRadius = 32
+          +        action.setTitle("✦   Конструктор тем    →", for: .normal)
+          +        action.addTarget(self, action: #selector(openDesign), for: .touchUpInside)
+          +        header.addSubview(action)
+          +        tableView.tableHeaderView = header
           +        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(closeStudio))
+          +    }
+          +    @objc private func openDesign() {
+          +        navigationController?.pushViewController(MGDesigner(), animated: true)
+          +    }
+          +    override func viewWillAppear(_ animated: Bool) {
+          +        super.viewWillAppear(animated)
+          +        tableView.reloadData()
           +    }
           +    @objc private func closeStudio() { dismiss(animated: true) }
           +    override func numberOfSections(in tableView: UITableView) -> Int { return labels.count }
@@ -491,7 +1031,7 @@ workflows:
           +        switch section {
           +        case 0: return "Тест проверяет только показ уведомлений. Локальные срабатывают без регистрации APNs, пока iOS позволяет приложению получать сообщения в фоне. Keep Alive запрашивает время у iOS при сворачивании, кроме режима энергосбережения. Bark отправляет общий сигнал, если MG получил сообщение в фоне. При работающих push возможны повторы."
           +        case 1: return "Нажмите на скачанный TTF или OTF в чате, чтобы примерить шрифт."
-          +        case 3: return "Нажмите для смены звука. Учитываются общие настройки звука приложения."
+          +        case 3: return "Входящие — для текущего аккаунта. Звук отправки общий. Настройки действуют в приложении."
           +        default: return nil
           +        }
           +    }
@@ -541,6 +1081,24 @@ workflows:
           +        case "14": go(.appearanceThemeBackground)
           +        case "15": go(.appearanceIcons)
           +        case "25": go(.appearancePanels)
+          +        case "08":
+          +            UNUserNotificationCenter.current().getNotificationSettings { [weak self] state in
+          +                DispatchQueue.main.async {
+          +                    guard let self else { return }
+          +                    let registered = UIApplication.shared.isRegisteredForRemoteNotifications
+          +                    let bark = self.prefs.string(forKey: "mg.barkStatus") ?? "нет запросов"
+          +                    let report = [
+          +                        "Уведомления iOS • " + (state.authorizationStatus == .authorized ? "разрешены" : "проверьте разрешения"),
+          +                        "Экран блокировки • " + (state.lockScreenSetting == .enabled ? "да" : "нет"),
+          +                        "Звук • " + (state.soundSetting == .enabled ? "да" : "нет"),
+          +                        "Регистрация APNs • " + (registered ? "есть" : "нет"),
+          +                        "Ключ Bark • " + (MGBark.key() == nil ? "нет" : "есть"),
+          +                        "Последний запрос Bark • " + bark,
+          +                        "Энергосбережение • " + (ProcessInfo.processInfo.isLowPowerModeEnabled ? "вкл." : "выкл.")
+          +                    ]
+          +                    self.info(report.joined(separator: "\n"))
+          +                }
+          +            }
           +        case "04": configureBark()
           +        case "05":
           +            if prefs.bool(forKey: "mg.bark") { prefs.set(false, forKey: "mg.bark") }
@@ -561,11 +1119,12 @@ workflows:
           +            prompt.addAction(UIAlertAction(title: "Отмена", style: .cancel))
           +            prompt.addAction(UIAlertAction(title: "Сбросить", style: .destructive) { [weak self] _ in
           +                guard let self else { return }
-          +                for key in self.keys + ["mg.rise", "mg.spark", "mg.fast", "mg.splashOff", "mg.haptic"] { self.prefs.removeObject(forKey: key) }
+          +                for key in self.keys + ["mg.weather", "mg.density", "mg.flow", "mg.motionKind", "mg.motionRate", "mg.force", "mg.particles", "mg.rise", "mg.spark", "mg.fast", "mg.splashOff", "mg.haptic"] { self.prefs.removeObject(forKey: key) }
           +                GGAppearanceSettings.mgRGB.reset()
           +                self.prefs.removeObject(forKey: "mg.statusRGB")
           +                NotificationCenter.default.post(name: Notification.Name("mg.line"), object: nil)
           +                GGAppearanceSettings.mgGradient.reset()
+          +                GGAppearanceSettings.mgTint.reset()
           +                self.tableView.reloadData()
           +            })
           +            present(prompt, animated: true)
@@ -627,6 +1186,7 @@ workflows:
           +
           +    static func registerFonts() {
           +        _ = MGBark.listener
+          +        DispatchQueue.main.async { MGDesign.observe() }
           +        UserDefaults.standard.set(GGAppearanceSettings.mgRGB.value, forKey: "mg.statusRGB")
           +        NotificationCenter.default.post(name: Notification.Name("mg.line"), object: nil)
           +        GGChatScreenHooks.openDocument.register({ request in
@@ -741,6 +1301,8 @@ workflows:
           +        session.dataTask(with: request) { data, response, _ in
           +            let json = (try? JSONSerialization.jsonObject(with: data ?? Data())) as? [String: Any]
           +            let success = (response as? HTTPURLResponse)?.statusCode == 200 && (json?["code"] as? Int) == 200
+          +            let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .short)
+          +            UserDefaults.standard.set((success ? "принят " : "ошибка ") + stamp, forKey: "mg.barkStatus")
           +            DispatchQueue.main.async { completion(success) }
           +        }.resume()
           +        session.finishTasksAndInvalidate()
@@ -753,10 +1315,10 @@ workflows:
           +    }
           +}
           diff --git a/Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift b/Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift
-          index 640f0a3..163b8b1 100644
+          index 640f0a3..538d51e 100644
           --- a/Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift
           +++ b/Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift
-          @@ -193,6 +193,17 @@ enum GGAppearanceTheme {
+          @@ -193,6 +193,29 @@ enum GGAppearanceTheme {
                        }
                    }
            
@@ -765,9 +1327,21 @@ workflows:
           +            let bubble = outgoing.bubble
           +            var white: CGFloat = 0
           +            outgoing.primaryTextColor.getWhite(&white, alpha: nil)
-          +            let colors: [UIColor] = white > 0.5
+          +            var colors: [UIColor] = white > 0.5
           +                ? [UIColor(red: 0.21, green: 0.22, blue: 0.65, alpha: 1), UIColor(red: 0.05, green: 0.37, blue: 0.53, alpha: 1)]
           +                : [UIColor(red: 0.83, green: 0.81, blue: 1, alpha: 1), UIColor(red: 0.69, green: 0.95, blue: 1, alpha: 1)]
+          +            if let rgb = ggAppearanceParseColor(snapshot.mgTint) {
+          +                let base = UIColor(red: CGFloat(rgb >> 16)/255, green: CGFloat((rgb >> 8) & 255)/255, blue: CGFloat(rgb & 255)/255, alpha: 1)
+          +                var h: CGFloat = 0
+          +                var sat: CGFloat = 0
+          +                var bright: CGFloat = 0
+          +                if base.getHue(&h, saturation: &sat, brightness: &bright, alpha: nil) {
+          +                    let lightText = white > 0.5
+          +                    colors = [CGFloat(0), CGFloat(0.075)].map { shift in
+          +                        UIColor(hue: (h + shift).truncatingRemainder(dividingBy: 1), saturation: sat * (lightText ? 0.86 : 0.34), brightness: lightText ? 0.39 + shift : 0.99 - shift, alpha: 1)
+          +                    }
+          +                }
+          +            }
           +            let tinted = bubble.withUpdated(withWallpaper: bubble.withWallpaper.withUpdated(fill: colors), withoutWallpaper: bubble.withoutWallpaper.withUpdated(fill: colors))
           +            chat = chat.withUpdated(message: chat.message.withUpdated(outgoing: outgoing.withUpdated(bubble: tinted)))
           +        }
@@ -775,21 +1349,28 @@ workflows:
                    result.starGift = source.starGift
                    result.forceSync = source.forceSync
           diff --git a/Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift b/Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift
-          index 0fa1247..d5969d3 100644
+          index 0fa1247..7d72fe2 100644
           --- a/Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift
           +++ b/Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift
-          @@ -95,6 +95,10 @@ struct GGBadgeDocument: Codable, Equatable {
+          @@ -95,6 +95,17 @@ struct GGBadgeDocument: Codable, Equatable {
            /// `render.png` is the flattened badge, written once on save — the window and the selection grid
            /// only ever load that file (once, cached).
            final class GGBadgeStore {
-          +    private static let mgBadge = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 22)).image { _ in
+          +    private static var mgBadge: UIImage { return UIGraphicsImageRenderer(size: CGSize(width: 96, height: 22)).image { _ in
           +        UIImage(bundleImageName: "GGInterface/IslandBadgeGhostgram")?.draw(in: CGRect(x: 0, y: 1, width: 20, height: 20))
-          +        ("MigrantGram" as NSString).draw(at: CGPoint(x: 23, y: 4), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 11), .foregroundColor: UIColor.white])
+          +        let store = UserDefaults.standard
+          +        let name = (store.string(forKey: "mg.label") ?? "MigrantGram") as NSString
+          +        let rgb = store.object(forKey: "mg.labelRGB") == nil ? 0xffffff : store.integer(forKey: "mg.labelRGB")
+          +        let color = UIColor(red: CGFloat((rgb >> 16) & 255)/255, green: CGFloat((rgb >> 8) & 255)/255, blue: CGFloat(rgb & 255)/255, alpha: 1)
+          +        var size: CGFloat = 11
+          +        while size > 6 && name.size(withAttributes: [.font: UIFont.boldSystemFont(ofSize: size)]).width > 72 { size -= 0.5 }
+          +        name.draw(at: CGPoint(x: 23, y: 10.5 - size * 0.6), withAttributes: [.font: UIFont.boldSystemFont(ofSize: size), .foregroundColor: color])
+          +    }
           +    }
                static let shared = GGBadgeStore()
            
                private let documentsPromise = Promise<[GGBadgeDocument]>()
-          @@ -152,7 +156,7 @@ final class GGBadgeStore {
+          @@ -152,7 +163,7 @@ final class GGBadgeStore {
                /// The flattened badge of a selection: the bundled Ghostgram badge or a saved one.
                func image(selection: String) -> UIImage? {
                    if !GGBadgeStore.isValidId(selection) {
@@ -798,7 +1379,7 @@ workflows:
                    }
                    if let cached = self.renders.with({ $0[selection] }) {
                        return cached
-          @@ -162,7 +166,7 @@ final class GGBadgeStore {
+          @@ -162,7 +173,7 @@ final class GGBadgeStore {
                    }
                    let path = (directory as NSString).appendingPathComponent("render.png")
                    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), let image = UIImage(data: data, scale: 3.0) else {
@@ -808,15 +1389,20 @@ workflows:
                    let _ = self.renders.modify { current in
                        var updated = current
           diff --git a/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift b/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift
-          index b2ba889..18e4e25 100644
+          index b2ba889..2cfbff8 100644
           --- a/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift
           +++ b/Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift
-          @@ -46,6 +46,30 @@ final class GGIslandBadge {
+          @@ -46,6 +46,35 @@ final class GGIslandBadge {
                        return
                    }
                    self.window = window
+          +        _ = NotificationCenter.default.addObserver(forName: Notification.Name("mg.badgeRefresh"), object: nil, queue: .main) { [weak self] _ in self?.reloadImage() }
           +        let line = MGStatusLine(frame: .zero)
           +        let root = window.hostView.containerView
+          +        let weather = MGWeather(frame: root.bounds)
+          +        weather.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+          +        root.addSubview(weather)
+          +        weather.updateWeather()
           +        line.translatesAutoresizingMaskIntoConstraints = false
           +        root.addSubview(line)
           +        NSLayoutConstraint.activate([
@@ -842,7 +1428,7 @@ workflows:
                    // Telegram shows its badge only once the root controller exists (`setForceBadgeHidden`,
                    // after a 0.4 s delay), i.e. after this point.
                    window.badgeView.image = nil
-          @@ -192,3 +216,39 @@ private final class GGIslandBadgeHostView: UIView {
+          @@ -192,3 +221,111 @@ private final class GGIslandBadgeHostView: UIView {
                    self.imageView.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - badgeSize.width) / 2.0), y: top), size: badgeSize)
                }
            }
@@ -872,14 +1458,86 @@ workflows:
           +    @objc func refresh() {
           +        stripe.removeAllAnimations()
           +        isHidden = !UserDefaults.standard.bool(forKey: "mg.statusRGB")
-          +        if !isHidden && !UIAccessibility.isReduceMotionEnabled && bounds.width > 0 {
+          +        if !isHidden && !UIAccessibility.isReduceMotionEnabled && bounds.width > 0 && !(ProcessInfo.processInfo.isLowPowerModeEnabled && UserDefaults.standard.bool(forKey: "mg.eco")) {
           +            let motion = CABasicAnimation(keyPath: "transform.translation.x")
           +            motion.fromValue = 0
           +            motion.toValue = -bounds.width
-          +            motion.duration = 4
+          +            motion.duration = [4.0, 2.0, 8.0][min(2, max(0, UserDefaults.standard.integer(forKey: "mg.flow")))]
           +            motion.repeatCount = .infinity
           +            stripe.add(motion, forKey: "flow")
           +        }
+          +    }
+          +}
+          +
+          +private final class MGWeather: UIView {
+          +    private let field = CAEmitterLayer()
+          +    override init(frame: CGRect) {
+          +        super.init(frame: frame)
+          +        isUserInteractionEnabled = false
+          +        accessibilityElementsHidden = true
+          +        clipsToBounds = true
+          +        layer.zPosition = 90
+          +        layer.addSublayer(field)
+          +        for event in [Notification.Name("mg.line"), UIAccessibility.reduceMotionStatusDidChangeNotification, UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
+          +            NotificationCenter.default.addObserver(self, selector: #selector(changed(_:)), name: event, object: nil)
+          +        }
+          +    }
+          +    required init?(coder: NSCoder) { return nil }
+          +    @objc private func changed(_ event: Notification) {
+          +        if event.name == UIApplication.willResignActiveNotification {
+          +            field.emitterCells = nil
+          +        } else { updateWeather() }
+          +    }
+          +    override func layoutSubviews() {
+          +        super.layoutSubviews()
+          +        field.frame = bounds
+          +        field.emitterPosition = CGPoint(x: bounds.midX, y: -10)
+          +        field.emitterSize = CGSize(width: bounds.width + 120, height: 1)
+          +    }
+          +    func updateWeather() {
+          +        field.emitterCells = nil
+          +        let prefs = UserDefaults.standard
+          +        let style = prefs.integer(forKey: "mg.weather")
+          +        guard (1...4).contains(style), !UIAccessibility.isReduceMotionEnabled,
+          +              !(prefs.bool(forKey: "mg.eco") && ProcessInfo.processInfo.isLowPowerModeEnabled) else { return }
+          +        let cell = CAEmitterCell()
+          +        let image = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { _ in
+          +            switch style {
+          +            case 1:
+          +                UIColor.systemTeal.setFill()
+          +                UIBezierPath(roundedRect: CGRect(x: 9, y: 0, width: 2, height: 20), cornerRadius: 1).fill()
+          +            case 2:
+          +                UIColor.systemYellow.setFill()
+          +                let star = UIBezierPath()
+          +                for i in 0..<8 {
+          +                    let a = CGFloat(i) * .pi / 4
+          +                    let r: CGFloat = i % 2 == 0 ? 9 : 2.6
+          +                    let point = CGPoint(x: 10 + r * cos(a), y: 10 + r * sin(a))
+          +                    if i == 0 { star.move(to: point) } else { star.addLine(to: point) }
+          +                }
+          +                star.close()
+          +                star.fill()
+          +            case 3:
+          +                UIColor(red: 1, green: 0.63, blue: 0.78, alpha: 1).setFill()
+          +                UIBezierPath(ovalIn: CGRect(x: 6, y: 2, width: 8, height: 16)).fill()
+          +            default:
+          +                UIColor.white.setFill()
+          +                UIBezierPath(ovalIn: CGRect(x: 6, y: 6, width: 8, height: 8)).fill()
+          +            }
+          +        }
+          +        cell.contents = image.cgImage
+          +        cell.birthRate = [Float(8), 3, 15][min(2, max(0, prefs.integer(forKey: "mg.density")))]
+          +        cell.velocity = style == 1 ? 310 : 76
+          +        cell.velocityRange = 24
+          +        cell.lifetime = style == 1 ? 4 : 15
+          +        cell.emissionLongitude = .pi / 2
+          +        cell.emissionRange = style == 1 ? 0.05 : 0.32
+          +        cell.spinRange = style == 1 ? 0 : 2
+          +        cell.scale = 0.57
+          +        cell.scaleRange = 0.21
+          +        cell.color = UIColor.white.withAlphaComponent(0.53).cgColor
+          +        field.emitterShape = .line
+          +        field.emitterCells = [cell]
           +    }
           +}
           diff --git a/submodules/Display/Source/Navigation/NavigationController.swift b/submodules/Display/Source/Navigation/NavigationController.swift
@@ -896,10 +1554,10 @@ workflows:
                            completion()
                        })
           diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
-          index 53f46ba..5316f2a 100644
+          index 53f46ba..77ae535 100644
           --- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
           +++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
-          @@ -4886,6 +4886,54 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+          @@ -4886,6 +4886,62 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                    parentController.present(tooltipController, in: .current)
                }
                
@@ -914,16 +1572,20 @@ workflows:
           +              let selection = text.selectedTextRange, selection.isEmpty, let parent = text.superview else { return }
           +        let end = text.offset(from: text.beginningOfDocument, to: selection.end)
           +        let caret = text.convert(text.caretRect(for: selection.end), to: parent)
+          +        let options = UserDefaults.standard
+          +        if options.bool(forKey: "mg.eco") && ProcessInfo.processInfo.isLowPowerModeEnabled { return }
+          +        let count = [8, 4, 14][min(2, max(0, options.integer(forKey: "mg.particles")))]
+          +        let speed = [1.0, 0.7, 1.45][min(2, max(0, options.integer(forKey: "mg.motionRate")))]
           +        if delta < 0 && delta >= -4 && UserDefaults.standard.bool(forKey: "mg.spark") {
-          +            for i in 0..<8 {
-          +                let angle = CGFloat(i) * .pi / 4
+          +            for i in 0..<count {
+          +                let angle = CGFloat(i) * .pi * 2 / CGFloat(count)
           +                let dot = UIView(frame: CGRect(x: 0, y: 0, width: 3, height: 3))
           +                dot.layer.cornerRadius = 1.5
           +                dot.backgroundColor = [UIColor.systemOrange, .systemPink, .systemYellow, .systemTeal][i % 4]
           +                dot.isUserInteractionEnabled = false
           +                dot.center = CGPoint(x: caret.midX, y: caret.midY)
           +                parent.addSubview(dot)
-          +                UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseOut], animations: {
+          +                UIView.animate(withDuration: 0.32 * speed, delay: 0, options: [.curveEaseOut], animations: {
           +                    dot.center.x += cos(angle) * 17
           +                    dot.center.y += sin(angle) * 14 - 3
           +                    dot.alpha = 0
@@ -944,7 +1606,11 @@ workflows:
           +            letter.isAccessibilityElement = false
           +            letter.transform = CGAffineTransform(translationX: 0, y: 13).scaledBy(x: 0.75, y: 0.75)
           +            parent.addSubview(letter)
-          +            UIView.animate(withDuration: 0.19, delay: 0, options: [.curveEaseOut], animations: {
+          +            let kind = options.integer(forKey: "mg.motionKind")
+          +            if kind == 1 { letter.transform = CGAffineTransform(translationX: 0, y: end % 2 == 0 ? -12 : 12).rotated(by: end % 2 == 0 ? 0.19 : -0.19) }
+          +            if kind == 2 { letter.transform = CGAffineTransform(scaleX: 1.75, y: 1.75) }
+          +            let damping: CGFloat = kind == 2 ? 0.45 : 0.95
+          +            UIView.animate(withDuration: (kind == 2 ? 0.36 : 0.22) * speed, delay: 0, usingSpringWithDamping: damping, initialSpringVelocity: 0.8, options: [.curveEaseOut], animations: {
           +                letter.transform = .identity
           +                letter.alpha = 0
           +            }, completion: { _ in letter.removeFromSuperview() })
@@ -954,7 +1620,7 @@ workflows:
                public func chatInputTextNodeDidUpdateText() {
                    if self.ignoreChatInputTextNodeDidUpdateText {
                        return
-          @@ -4903,6 +4951,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+          @@ -4903,6 +4959,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                        self.interfaceInteraction?.updateTextInputStateAndMode({ _, inputMode in return (inputTextState, inputMode) })
                        self.interfaceInteraction?.updateInputLanguage({ _ in return self.richTextInputNode?.primaryLanguage })
                        self.updateTextNodeText(animated: true)
@@ -962,12 +1628,17 @@ workflows:
                        // GHOST: typing animation, counters (GGInputPanelHooks.textDidChange)
                        GGInputPanelHooks.notifyTextDidChange(panel: self, context: self.context)
                    }
-          @@ -6763,6 +6812,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
+          @@ -6763,6 +6820,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                /// the schedule picker, the send menu; the field empties later, on the history's next update). Dictation tells a send
                /// that went from one the chat stopped by it.
                public func textMessageEnqueued() {
-          +        if UserDefaults.standard.bool(forKey: "mg.haptic") {
-          +            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+          +        let mgStore = UserDefaults.standard
+          +        if mgStore.bool(forKey: "mg.count") {
+          +            mgStore.set(mgStore.integer(forKey: "mg.total") + 1, forKey: "mg.total")
+          +        }
+          +        if mgStore.bool(forKey: "mg.haptic") {
+          +            let force = mgStore.integer(forKey: "mg.force")
+          +            UIImpactFeedbackGenerator(style: force == 2 ? .heavy : (force == 1 ? .medium : .light)).impactOccurred()
           +        }
                    self.dictationStorage?.liveTextEnqueued()
                }
@@ -1002,7 +1673,7 @@ workflows:
                
                func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
           diff --git a/submodules/TelegramUI/Sources/ApplicationContext.swift b/submodules/TelegramUI/Sources/ApplicationContext.swift
-          index c292750..0fb5e05 100644
+          index c292750..95e307d 100644
           --- a/submodules/TelegramUI/Sources/ApplicationContext.swift
           +++ b/submodules/TelegramUI/Sources/ApplicationContext.swift
           @@ -1,4 +1,5 @@
@@ -1038,8 +1709,17 @@ workflows:
                        if let strongSelf = self, let (messages, _, notify, threadData) = messageList.last, let firstMessage = messages.first {
                            if UIApplication.shared.applicationState == .active {
                                let chatLocation: NavigateToChatControllerParams.Location
+          @@ -397,7 +418,7 @@ final class AuthorizedApplicationContext {
+                                           if firstMessage.id.peerId == context.account.peerId, !firstMessage.flags.contains(.WasScheduled) {
+                                           } else {
+                                               if inAppNotificationSettings.playSounds {
+          -                                        serviceSoundManager.playIncomingMessageSound()
+          +                                        serviceSoundManager.playIncomingMessageSound(account: String(describing: strongSelf.context.account.id))
+                                               }
+                                               if inAppNotificationSettings.vibrate {
+                                                   serviceSoundManager.playVibrationSound()
           diff --git a/submodules/TelegramUI/Sources/ServiceSoundManager.swift b/submodules/TelegramUI/Sources/ServiceSoundManager.swift
-          index 363c12e..f587018 100644
+          index 363c12e..23f2485 100644
           --- a/submodules/TelegramUI/Sources/ServiceSoundManager.swift
           +++ b/submodules/TelegramUI/Sources/ServiceSoundManager.swift
           @@ -13,7 +13,42 @@ private func loadSystemSoundFromBundle(name: String) -> SystemSoundID? {
@@ -1085,7 +1765,7 @@ workflows:
                private let queue = Queue()
                private var messageDeliverySound: SystemSoundID?
                private var incomingMessageSound: SystemSoundID?
-          @@ -27,17 +62,13 @@ public final class ServiceSoundManager {
+          @@ -27,17 +62,15 @@ public final class ServiceSoundManager {
                
                public func playMessageDeliveredSound() {
                    self.queue.async {
@@ -1096,19 +1776,22 @@ workflows:
                    }
                }
                
-               public func playIncomingMessageSound() {
+          -    public func playIncomingMessageSound() {
+          +    public func playIncomingMessageSound(account: String? = nil) {
                    self.queue.async {
           -            if let incomingMessageSound = self.incomingMessageSound {
           -                AudioServicesPlaySystemSound(incomingMessageSound)
           -            }
-          +            self.playMG("mg.received", fallback: self.incomingMessageSound)
+          +            let candidate = "mg.received." + (account ?? "")
+          +            let key = UserDefaults.standard.object(forKey: candidate) == nil ? "mg.received" : candidate
+          +            self.playMG(key, fallback: self.incomingMessageSound)
                    }
                }
                
           MGPATCH
           git apply --check "$patchfile"
           git apply "$patchfile"
-          xcrun swiftc -frontend -parse Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift Ghostgram/Features/Appearance/Sources/GGAppearanceModule.swift Ghostgram/Features/Appearance/Sources/Menu/GGAppearanceMenu.swift Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift submodules/Display/Source/Navigation/NavigationController.swift submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift submodules/TelegramUI/Sources/AppDelegate.swift submodules/TelegramUI/Sources/ApplicationContext.swift submodules/TelegramUI/Sources/ServiceSoundManager.swift
+          xcrun swiftc -frontend -parse Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSettings.swift Ghostgram/Features/Appearance/Settings/Sources/GGAppearanceSnapshot.swift Ghostgram/Features/Appearance/Sources/Fonts/GGFonts.swift Ghostgram/Features/Appearance/Sources/GGAppearanceModule.swift Ghostgram/Features/Appearance/Sources/Menu/GGAppearanceMenu.swift Ghostgram/Features/Appearance/Sources/Menu/MGDesigner.swift Ghostgram/Features/Appearance/Sources/Menu/MGStudio.swift Ghostgram/Features/Appearance/Sources/Theme/GGAppearanceTheme.swift Ghostgram/Features/Interface/Sources/IslandBadge/GGBadgeDocument.swift Ghostgram/Features/Interface/Sources/IslandBadge/GGIslandBadge.swift submodules/Display/Source/Navigation/NavigationController.swift submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift submodules/TelegramUI/Sources/AppDelegate.swift submodules/TelegramUI/Sources/ApplicationContext.swift submodules/TelegramUI/Sources/ServiceSoundManager.swift
       - name: Build MigrantGram IPA
         script: |
           #!/bin/bash
