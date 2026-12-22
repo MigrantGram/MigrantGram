@@ -244,3 +244,37 @@ workflows:
         inputs:
         - deploy_path: "$BITRISE_DEPLOY_DIR/MigrantGram.zip"
         - is_enable_public_page: "false"
+  mg20:
+    steps:
+    - git-clone@8: {}
+    - script@1:
+        title: MigrantGram 2.0 Material Preview
+        inputs:
+        - content: |-
+            #!/bin/bash
+            set -euo pipefail
+            cd "$BITRISE_SOURCE_DIR"
+            export BUILD_NUMBER="$BITRISE_BUILD_NUMBER"
+            python3 - <<'PY'
+            import hashlib, pathlib, re, subprocess, os, tempfile, textwrap
+            data = pathlib.Path(".github/workflows/mg20.yml").read_bytes()
+            if hashlib.sha256(data).hexdigest() != "6cc19b879fd9007726ca1d1f7b1971148eae9b0fcf6fdfd240845ddf651ffb85":
+                raise SystemExit("Unexpected mg20.yml version")
+            blocks = re.findall(r"^      - name: (.+?)\n(?:        .+\n)*?        run: \|\n((?:(?:          .*| *)\n)+)",data.decode(),re.M)
+            if len(blocks)!=9: raise SystemExit("Unexpected build steps")
+            for i,(title,body) in enumerate(blocks):
+                print(title,flush=True)
+                env = os.environ.copy()
+                if i not in (0,8): env.pop("IPA_PASSWORD",None)
+                if i not in (0,3):
+                    for key in ("TELEGRAM_API_ID","TELEGRAM_API_HASH"): env.pop(key,None)
+                with tempfile.NamedTemporaryFile("w") as f:
+                    f.write("\n".join(line[10:] for line in body.splitlines()).rstrip("\n")+"\n")
+                    f.flush()
+                    subprocess.run(["/bin/bash",f.name],env=env,check=True)
+            PY
+            mkdir -p "$BITRISE_DEPLOY_DIR"
+            cp build-output/ipa/MigrantGram.zip "$BITRISE_DEPLOY_DIR/"
+    - deploy-to-bitrise-io@3:
+        inputs:
+        - is_enable_public_page: "false"
