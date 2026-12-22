@@ -264,6 +264,8 @@ workflows:
             if len(blocks)!=9: raise SystemExit("Unexpected build steps")
             for i,(title,body) in enumerate(blocks):
                 print(title,flush=True)
+                if i == 6:
+                    body = body.replace('+        store.set(style, forKey: "mg.style")', '+        Self.store.set(style, forKey: "mg.style")')
                 env = os.environ.copy()
                 if i not in (0,8): env.pop("IPA_PASSWORD",None)
                 if i not in (0,3):
